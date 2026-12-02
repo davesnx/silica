@@ -1,8 +1,8 @@
 FROM node:22-bookworm-slim AS node
 
-FROM ocaml/opam:debian-12-ocaml-5.4 AS build
+FROM ocaml/opam:debian-12-ocaml-5.5 AS build
 RUN opam update \
- && opam install -y dune.3.24.2 melange.7.0.1-54 mlx.0.12 \
+ && opam install -y dune.3.24.2 melange.7.0.1-55 mlx.0.12 \
       jsonkit.1.1.0 jsonkit-melange.1.1.0 tiny_httpd.0.22 \
       odoc-parser.3.2.2 ppxlib.0.39.0
 COPY --from=node /usr/local/bin/node /usr/local/bin/node

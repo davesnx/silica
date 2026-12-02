@@ -472,7 +472,7 @@ describe("silica dev", () => {
       assert.equal(errors.length, 1, "one error, not one for each copy of the file");
       assert.equal(errors[0]?.file, "example/app/shared/example_about.mlx");
       assert.equal(errors[0]?.line, 24);
-      assert.match(errors[0]?.message ?? "", /Unbound constructor About_broken/);
+      assert.match(errors[0]?.message ?? "", /This expression should not be a constructor, the expected type is\s+string/);
       assert.deepEqual(
         errors[0]?.excerpt.map(([line]) => line),
         [22, 23, 24, 25, 26],

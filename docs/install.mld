@@ -5,7 +5,7 @@ This page sets up a project and makes a first component. The
 
 {1:requirements Requirements}
 
-- OCaml 5.1 or later and dune 3.20 or later.
+- OCaml 5.5 or later and dune 3.20 or later.
 - Melange 7 or later, for the code that runs in the browser.
 - mlx, the JSX syntax for OCaml: the opam packages [mlx] (the commands
   [mlx-pp] and [ocamlmerlin-mlx]) and [ocamlformat-mlx].

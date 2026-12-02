@@ -15,7 +15,7 @@
  (name silica)
  (synopsis "Statechart-driven UI in OCaml")
  (depends
-  (ocaml (>= 5.1))
+  (ocaml (>= 5.5))
   (melange (>= 7.0))
   jsonkit
   jsonkit-melange
