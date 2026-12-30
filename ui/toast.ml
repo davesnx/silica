@@ -56,6 +56,20 @@ let machine =
   Machine.make_with_props ~id:"toast"
     ~init:(Empty { hovered = false; focused = false })
     ~shape:state_shape
+    ~events:
+      (Machine.shape
+         ~name:(function
+           | Close key ->
+               "close " ^ key
+           | Tick ->
+               "tick"
+           | Hover hovered ->
+               Printf.sprintf "hover %b" hovered
+           | Focus focused ->
+               Printf.sprintf "focus %b" focused
+           )
+         ()
+      )
     ~owns:(fun _ -> function
       | Running _ ->
           [ Source.after tick_ms Tick ]

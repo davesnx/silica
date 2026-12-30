@@ -149,6 +149,35 @@ let routes ?(base = "") ?(not_found = never) ?(reenter = never)
 
 type 'r decision = Allow | Redirect of 'r | Cancel
 
+let url_codec =
+  Codec.make
+    ~encode:(fun url -> Codec.string.encode (Url.to_string url))
+    ~decode:(fun json -> Result.map Url.of_string (Codec.string.decode json))
+
+let event_shape =
+  Machine.shape
+    ~name:(function Url_changed _ -> "url changed" | Preload _ -> "preload")
+    ~codec:
+      (Codec.make
+         ~encode:(function
+           | Url_changed url ->
+               Codec.constructor "Url_changed" [ url_codec.encode url ]
+           | Preload url ->
+               Codec.constructor "Preload" [ url_codec.encode url ]
+           )
+         ~decode:(fun json ->
+           Result.bind (Codec.constructor_of json) (function
+             | "Url_changed", [ url ] ->
+                 Result.map (fun url -> Url_changed url) (url_codec.decode url)
+             | "Preload", [ url ] ->
+                 Result.map (fun url -> Preload url) (url_codec.decode url)
+             | name, _ ->
+                 Error ("unknown constructor " ^ name)
+             )
+         )
+      )
+    ()
+
 let make routes ?(guard = fun ~from:_ ~target:_ -> Allow)
     ?(exit = fun _ -> ([] : event Action.t list)) ?title
     ?(chunks = fun _ -> ([] : Chunk.any list)) ~render =
@@ -208,7 +237,17 @@ let make routes ?(guard = fun ~from:_ ~target:_ -> Allow)
     in
     Component.make
       (Machine.make ~id:"router" ~init
-         ~shape:(Machine.shape ~name:(name routes) ())
-         ~exit ~start:(titled init start) update
+         ~shape:
+           (Machine.shape ~name:(name routes)
+              ~codec:
+                (Codec.make
+                   ~encode:(fun route -> url_codec.encode (print routes route))
+                   ~decode:(fun json ->
+                     Result.map (parse routes) (url_codec.decode json)
+                   )
+                )
+              ()
+           )
+         ~events:event_shape ~exit ~start:(titled init start) update
       )
       render

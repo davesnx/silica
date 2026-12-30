@@ -24,17 +24,25 @@ type resource =
   | Held of { id : string; name : string }
 
 type how = Unhandled | Kept | Entered
-type 's shape = { shape_name : 's -> string; shape_names : string list option }
+type 's shape = {
+  shape_name : 's -> string;
+  shape_names : string list option;
+  shape_codec : 's Codec.t option;
+}
 
-let shape ~name ?names () = { shape_name = name; shape_names = names }
+let shape ~name ?names ?codec () =
+  { shape_name = name; shape_names = names; shape_codec = codec }
+
+let with_codec codec shape = { shape with shape_codec = Some codec }
 let shape_name shape = shape.shape_name
 let shape_names shape = Option.value shape.shape_names ~default:[]
+let shape_codec shape = shape.shape_codec
 
 type ('p, 's, 'e) t = {
   id : string;
   init : 's;
-  name : 's -> string;
-  states : string list option;
+  shape : 's shape;
+  events : 'e shape option;
   final : 's -> bool;
   owns : 'p -> 's -> 'e Source.t list;
   entry : 'p -> 's -> 'e Action.t list;
@@ -48,15 +56,25 @@ type ('p, 's, 'e) t = {
 
 let id machine = machine.id
 let init machine = machine.init
-let name machine = machine.name
-let states machine = machine.states
+let name machine = machine.shape.shape_name
+let states machine = machine.shape.shape_names
+let state_codec machine = machine.shape.shape_codec
+
+let event_name machine event =
+  match machine.events with
+  | Some events ->
+      events.shape_name event
+  | None ->
+      ""
+
+let event_codec machine = Option.bind machine.events shape_codec
 let is_final machine = machine.final
 let default_props machine = machine.default_props
 let type_id machine = machine.type_id
 let run actions = List.map (fun action -> Action.Run action) actions
 
 let owned machine props state =
-  let prefix = machine.id ^ "/" ^ machine.name state ^ "/" in
+  let prefix = machine.id ^ "/" ^ name machine state ^ "/" in
   let counts = Hashtbl.create 8 in
   List.map
     (fun source ->
@@ -105,7 +123,7 @@ let without others sources =
   List.filter (fun (id, _) -> not (List.mem_assoc id others)) sources
 
 let move ?finished machine ~from_props ~to_props state next ~reenter actions =
-  if reenter || machine.name next <> machine.name state then
+  if reenter || name machine next <> name machine state then
     ( next,
       exit machine from_props state @ run actions @ enter machine to_props next,
       Entered
@@ -197,14 +215,14 @@ let owns_nothing _ _ = []
 let never _ = false
 let ignore_props _ _ _ = Ignore
 
-let make_with_props ~id ~init ~shape ?(owns = owns_nothing)
+let make_with_props ~id ~init ~shape ?events ?(owns = owns_nothing)
     ?(entry = no_actions) ?(exit = no_actions) ?(final = never) ?(start = [])
     ?(on_props = ignore_props) update =
   {
     id;
     init;
-    name = shape.shape_name;
-    states = shape.shape_names;
+    shape;
+    events;
     final;
     owns;
     entry;
@@ -216,10 +234,10 @@ let make_with_props ~id ~init ~shape ?(owns = owns_nothing)
     type_id = Type.Id.make ();
   }
 
-let make ~id ~init ~shape ?owns ?entry ?exit ?final ?start update =
+let make ~id ~init ~shape ?events ?owns ?entry ?exit ?final ?start update =
   let without_props f = Option.map (fun f () state -> f state) f in
   {
-    (make_with_props ~id ~init ~shape ?owns:(without_props owns)
+    (make_with_props ~id ~init ~shape ?events ?owns:(without_props owns)
        ?entry:(without_props entry) ?exit:(without_props exit) ?final ?start
        (fun () state event -> update state event
      )

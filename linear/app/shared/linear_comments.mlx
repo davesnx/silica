@@ -1,17 +1,38 @@
 open Silica
+open Jsonkit.Primitives
 open Linear_model
 
-type ready = { viewer : User.t; comments : Comment.t list }
+type ready = { viewer : User.t; comments : Comment.t list } [@@deriving json]
 
 type event =
-  | Loaded of (Thread.t, string) Remote.answer
-  | Updated of Comments.t Topic.update
+  | Loaded of (Thread.t, string) Silica_jsonkit.answer
+  | Updated of Comments.t Silica_jsonkit.update
   | Retry
+[@@deriving json]
 
-type state = Loading | Ready of ready | Failed [@@deriving state_shape]
+type state = Loading | Ready of ready | Failed [@@deriving json, state_shape]
 
 let machine =
-  Machine.make_with_props ~id:"comments" ~init:Loading ~shape:state_shape
+  Machine.make_with_props ~id:"comments" ~init:Loading
+    ~shape:
+      (Machine.with_codec
+         (Silica_jsonkit.codec ~to_json:state_to_json ~of_json:state_of_json)
+         state_shape
+      )
+    ~events:
+      (Machine.shape
+         ~name:(function
+           | Loaded answer ->
+               answer_name "loaded" answer
+           | Updated _ ->
+               "updated"
+           | Retry ->
+               "retry"
+           )
+         ~codec:
+           (Silica_jsonkit.codec ~to_json:event_to_json ~of_json:event_of_json)
+         ()
+      )
     ~owns:(fun number -> function
       | Loading ->
           [ Remote.call comments_endpoint number (fun answer -> Loaded answer) ]

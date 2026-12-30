@@ -1,18 +1,20 @@
 open Silica
+open Jsonkit.Primitives
 open Linear_model
 
 type event =
   | Typed of string
   | Send
   | Clear
-  | Sent of (Comment.t, string) Remote.answer
+  | Sent of (Comment.t, string) Silica_jsonkit.answer
+[@@deriving json]
 
 type state =
   | Empty
   | Drafting of string
   | Sending of string
   | Failed of { body : string; message : string }
-[@@deriving state_shape]
+[@@deriving json, state_shape]
 
 let typed draft : (state, event) Machine.next =
   if String.trim draft = "" then
@@ -21,7 +23,30 @@ let typed draft : (state, event) Machine.next =
     Go (Drafting draft)
 
 let machine =
-  Machine.make_with_props ~id:"comment-composer" ~init:Empty ~shape:state_shape
+  Machine.make_with_props ~id:"comment-composer" ~init:Empty
+    ~shape:
+      (Machine.with_codec
+         (Silica_jsonkit.codec ~to_json:state_to_json ~of_json:state_of_json)
+         state_shape
+      )
+    ~events:
+      (Machine.shape
+         ~name:(function
+           | Typed "" ->
+               "typed empty"
+           | Typed _ ->
+               "typed"
+           | Send ->
+               "send"
+           | Clear ->
+               "clear"
+           | Sent answer ->
+               answer_name "sent" answer
+           )
+         ~codec:
+           (Silica_jsonkit.codec ~to_json:event_to_json ~of_json:event_of_json)
+         ()
+      )
     ~owns:(fun number -> function
       | Sending body ->
           [

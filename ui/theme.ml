@@ -369,6 +369,16 @@ let current_name = function
 let machine =
   Machine.make_with_props ~id:"theme" ~init:(Fixed_theme light)
     ~shape:state_shape
+    ~events:
+      (Machine.shape
+         ~name:(function
+           | Choose name ->
+               "choose " ^ name
+           | System_dark dark ->
+               Printf.sprintf "system dark %b" dark
+           )
+         ()
+      )
     ~owns:(fun _ -> function
       | System_scheme _ ->
           [

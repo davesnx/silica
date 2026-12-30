@@ -4,11 +4,15 @@
     inside, and one function decides every step:
 
     {[
+      type event = Save | Answer of (string, string) Remote.answer | Reset
+      [@@deriving event_shape]
+
       type state = Idle | Saving | Saved of string | Failed of Remote.error
       [@@deriving state_shape]
 
       let machine =
         Machine.make ~id:"save" ~init:Idle ~shape:state_shape
+          ~events:event_shape
           ~owns:(function
             | Saving ->
                 [ Remote.call save "draft" (fun answer -> Answer answer) ]
@@ -61,35 +65,59 @@ val map_next : ('a -> 'b) -> ('a, 'e) next -> ('b, 'e) next
 type ('p, 's, 'e) t
 (** A machine with props ['p], snapshots ['s] and events ['e]. *)
 
-type 's shape
-(** What a machine knows about its state type: the name of the state of each
-    snapshot, and the list of every name. Make it with {!val-shape}, or with the
-    deriver [[@@deriving state_shape]] of [silica.ppx]:
+type 'a shape
+(** What a machine knows about its state type or its event type: the name of
+    each value, the list of every name, and a JSON codec when the values are
+    first-order data. Make it with {!val-shape}, or with the derivers
+    [[@@deriving state_shape]] and [[@@deriving event_shape]] of [silica.ppx]:
 
     {[
+      type event = Save | Answer of (string, string) Remote.answer
+      [@@deriving event_shape]
+      (* event_shape : event Machine.shape *)
+
       type state = Idle | Saving | Saved of string [@@deriving state_shape]
       (* state_shape : state Machine.shape *)
     ]}
 
-    The deriver names each constructor in lower case ([Saved] is ["saved"]);
-    [[@state_name "x"]] on a constructor gives another name, and two
-    constructors with one name are a compile error. *)
+    The derivers name each constructor in lower case ([Saved] is ["saved"]);
+    [[@state_name "x"]] or [[@event_name "x"]] on a constructor gives another
+    name, and two constructors with one name are a compile error. A derived
+    shape has no codec; add one with {!with_codec}. *)
 
-val shape : name:('s -> string) -> ?names:string list -> unit -> 's shape
-(** [shape ~name ?names ()]: [name] names the state of a snapshot in the spec,
-    the checker and the ids of timers and sources. [names] lists every name, for
-    the checker to report the states that a run never reached. *)
+val shape :
+  name:('a -> string) ->
+  ?names:string list ->
+  ?codec:'a Codec.t ->
+  unit ->
+  'a shape
+(** [shape ~name ?names ?codec ()]. For states, [name] names the state of a
+    snapshot in the spec, the checker and the ids of timers and sources, and
+    [names] lists every name, for the checker to report the states that a run
+    never reached. For events, [name] names the event on the edges of the spec
+    and in traces. [codec] writes and reads the values as JSON, for traces and
+    replay. *)
 
-val shape_name : 's shape -> 's -> string
-(** The name of the state of a snapshot. *)
+val with_codec : 'a Codec.t -> 'a shape -> 'a shape
+(** The shape with this codec, for example a derived shape with the codec of
+    [[@@deriving json]]:
+    [Machine.with_codec (Silica_jsonkit.codec ~to_json:event_to_json
+     ~of_json:event_of_json) event_shape]. *)
 
-val shape_names : 's shape -> string list
+val shape_name : 'a shape -> 'a -> string
+(** The name of the value. *)
+
+val shape_names : 'a shape -> string list
 (** Every name, or [[]] when the shape has no [names]. *)
+
+val shape_codec : 'a shape -> 'a Codec.t option
+(** The codec of the shape, if it has one. *)
 
 val make :
   id:string ->
   init:'s ->
   shape:'s shape ->
+  ?events:'e shape ->
   ?owns:('s -> 'e Source.t list) ->
   ?entry:('s -> 'e Action.t list) ->
   ?exit:('s -> 'e Action.t list) ->
@@ -98,14 +126,17 @@ val make :
   ('s -> 'e -> ('s, 'e) next) ->
   (unit, 's, 'e) t
 (** [make ~id ~init ~shape update] is a machine with no props, for example
-    [Machine.make ~id:"save" ~init:Idle ~shape:state_shape ~owns update].
+    [Machine.make ~id:"save" ~init:Idle ~shape:state_shape ~events:event_shape
+     ~owns update].
 
     [id] names the machine in the spec, in the checker and in the ids of timers
-    and sources. [shape] names its states (see {!type-shape}). [owns] lists the
-    timers ({!Source.after}), calls ({!Remote.call}) and sources of a snapshot
-    (see {!Source.key}). [entry] and [exit] give the actions of entering and
-    leaving a state. A [final] snapshot handles no event. [start] are actions
-    that run once, before the entry of [init].
+    and sources. [shape] names its states and [events] its events (see
+    {!type-shape}); a machine whose events hold closures or other data that is
+    not first-order gives no codec, or no [events]. [owns] lists the timers
+    ({!Source.after}), calls ({!Remote.call}) and sources of a snapshot (see
+    {!Source.key}). [entry] and [exit] give the actions of entering and leaving
+    a state. A [final] snapshot handles no event. [start] are actions that run
+    once, before the entry of [init].
 
     The update ends with [| _ -> Ignore] in most machines; the checker reports
     an event that the view offers and the machine ignores (see [Check]). *)
@@ -114,6 +145,7 @@ val make_with_props :
   id:string ->
   init:'s ->
   shape:'s shape ->
+  ?events:'e shape ->
   ?owns:('p -> 's -> 'e Source.t list) ->
   ?entry:('p -> 's -> 'e Action.t list) ->
   ?exit:('p -> 's -> 'e Action.t list) ->
@@ -141,6 +173,16 @@ val name : ('p, 's, 'e) t -> 's -> string
 
 val states : ('p, 's, 'e) t -> string list option
 (** The [names] of the shape of the machine. *)
+
+val event_name : ('p, 's, 'e) t -> 'e -> string
+(** The name of the event by the [events] of the machine, or [""] when it has
+    none. *)
+
+val event_codec : ('p, 's, 'e) t -> 'e Codec.t option
+(** The codec of the [events] of the machine. *)
+
+val state_codec : ('p, 's, 'e) t -> 's Codec.t option
+(** The codec of the [shape] of the machine. *)
 
 val is_final : ('p, 's, 'e) t -> 's -> bool
 (** A final state ignores every event. *)

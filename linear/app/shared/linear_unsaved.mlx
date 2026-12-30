@@ -7,6 +7,22 @@ let keep_button = Ref.make "unsaved-keep"
 
 let machine =
   Machine.make ~id:"unsaved" ~init:Held ~shape:state_shape
+    ~events:
+      (Machine.shape
+         ~name:(function
+           | Attempt (Nav.Push _) ->
+               "attempt push"
+           | Attempt (Nav.Replace _) ->
+               "attempt replace"
+           | Attempt (Nav.Traverse _) ->
+               "attempt traverse"
+           | Discard ->
+               "discard"
+           | Keep ->
+               "keep"
+           )
+         ()
+      )
     ~owns:(fun _ -> [ Source.block (fun nav -> Attempt nav) ])
     (fun state event ->
       match (state, event) with

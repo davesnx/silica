@@ -1,11 +1,26 @@
 open Silica
+open Jsonkit.Primitives
 open Linear_model
 
-type event = Loaded of (User.t, string) Remote.answer
-type state = Loading | Ready of User.t | Failed [@@deriving state_shape]
+type event = Loaded of (User.t, string) Silica_jsonkit.answer
+[@@deriving json]
+
+type state = Loading | Ready of User.t | Failed [@@deriving json, state_shape]
 
 let machine =
-  Machine.make ~id:"me" ~init:Loading ~shape:state_shape
+  Machine.make ~id:"me" ~init:Loading
+    ~shape:
+      (Machine.with_codec
+         (Silica_jsonkit.codec ~to_json:state_to_json ~of_json:state_of_json)
+         state_shape
+      )
+    ~events:
+      (Machine.shape
+         ~name:(function Loaded answer -> answer_name "loaded" answer)
+         ~codec:
+           (Silica_jsonkit.codec ~to_json:event_to_json ~of_json:event_of_json)
+         ()
+      )
     ~final:(function Ready _ | Failed -> true | Loading -> false)
     ~owns:(function
       | Loading ->

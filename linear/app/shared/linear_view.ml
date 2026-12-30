@@ -1,3 +1,4 @@
+open Jsonkit.Primitives
 open Linear_model
 
 module Filter = struct
@@ -7,6 +8,7 @@ module Filter = struct
     priorities : Priority.t list;
     labels : Label.t list;
   }
+  [@@deriving json]
 
   let none = { statuses = []; assignees = []; priorities = []; labels = [] }
 
@@ -34,6 +36,7 @@ type group =
   | Assignee of User.t option
   | Priority of Priority.t
   | All
+[@@deriving json]
 
 let status_names =
   Issue_status.

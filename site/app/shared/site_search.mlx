@@ -1,9 +1,11 @@
 open Silica
 open Silica_ui
+open Jsonkit.Primitives
 
 type event = Open_search | Changed of bool | Ran of string
+[@@deriving json, event_shape]
 
-type state = Closed | Open [@@deriving state_shape]
+type state = Closed | Open [@@deriving json, state_shape]
 
 let doc_value ?anchor slug =
   "doc:" ^ slug ^ match anchor with Some a -> "#" ^ a | None -> ""
@@ -74,7 +76,17 @@ let shortcut =
     ]
 
 let machine =
-  Machine.make ~id:"search" ~init:Closed ~shape:state_shape
+  Machine.make ~id:"search" ~init:Closed
+    ~shape:
+      (Machine.with_codec
+         (Silica_jsonkit.codec ~to_json:state_to_json ~of_json:state_of_json)
+         state_shape
+      )
+    ~events:
+      (Machine.with_codec
+         (Silica_jsonkit.codec ~to_json:event_to_json ~of_json:event_of_json)
+         event_shape
+      )
     ~owns:(function Closed -> [ shortcut ] | Open -> [])
     (fun state event ->
       match (state, event) with

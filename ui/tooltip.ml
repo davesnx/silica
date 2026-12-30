@@ -37,6 +37,26 @@ type event =
 
 type state = Closed | Opening | Open | Closing [@@deriving state_shape]
 
+let event_shape =
+  Machine.shape
+    ~name:(function
+      | Hover ->
+          "hover"
+      | Focus ->
+          "focus"
+      | Cancel ->
+          "cancel"
+      | Leave ->
+          "leave"
+      | Resume ->
+          "resume"
+      | Close reason ->
+          "close " ^ Popup.reason_name reason
+      | Elapsed delay ->
+          Printf.sprintf "elapsed %d" (delay_ms delay)
+      )
+    ()
+
 let timer delay = Source.after (delay_ms delay) (Elapsed delay)
 
 let layer (props : props) =
@@ -45,6 +65,7 @@ let layer (props : props) =
 
 let machine =
   Machine.make_with_props ~id:"tooltip" ~init:Closed ~shape:state_shape
+    ~events:event_shape
     ~owns:(fun (props : props) -> function
       | Closed ->
           []

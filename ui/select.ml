@@ -28,6 +28,38 @@ type event =
 type state = Closed of string option | Open of string option * int option
 [@@deriving state_shape]
 
+let nav_name = function
+  | Next ->
+      "next"
+  | Previous ->
+      "previous"
+  | First ->
+      "first"
+  | Last ->
+      "last"
+  | Letter _ ->
+      "letter"
+
+let reason_name prefix reason = prefix ^ " " ^ Popup.reason_name reason
+
+let event_shape =
+  Machine.shape
+    ~name:(function
+      | Trigger_press ->
+          "trigger press"
+      | Open_key reason ->
+          reason_name "open" reason
+      | Move nav ->
+          "move " ^ nav_name nav
+      | Highlight _ ->
+          "highlight"
+      | Select (_, reason) ->
+          reason_name "select" reason
+      | Close reason ->
+          reason_name "close" reason
+      )
+    ()
+
 type selection = { props : props; value : string option }
 
 let option_id id i = id ^ "-option-" ^ string_of_int i
@@ -93,6 +125,7 @@ let close ?focus props value : (state, event) Machine.next =
 
 let machine =
   Machine.make_with_props ~id:"select" ~init:(Closed None) ~shape:state_shape
+    ~events:event_shape
     ~owns:(fun props -> function
       | Open _ ->
           Popup.layer ~escape:(Close Popup.Escape_key)

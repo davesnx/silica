@@ -19,6 +19,22 @@ type event = Select of string | Move of move
 type model = { selected : string; focused : string }
 type state = Ready of model [@@deriving state_shape]
 
+let event_shape =
+  Machine.shape
+    ~name:(function
+      | Select value ->
+          "select " ^ value
+      | Move Next ->
+          "next"
+      | Move Previous ->
+          "previous"
+      | Move First ->
+          "first"
+      | Move Last ->
+          "last"
+      )
+    ()
+
 let tab_id id value = id ^ "-tab-" ^ value
 let panel_id id value = id ^ "-panel-" ^ value
 
@@ -79,7 +95,7 @@ let target props model move =
 let machine =
   Machine.make_with_props ~id:"tabs"
     ~init:(Ready { selected = ""; focused = "" })
-    ~shape:state_shape
+    ~shape:state_shape ~events:event_shape
     ~on_props:(fun previous (props : props) _ ->
       match previous with
       | Some (previous : props) when previous.value = props.value ->

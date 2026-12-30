@@ -61,3 +61,15 @@
       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   Error: [silica] [@@deriving state_shape] needs a state type with no parameter: a shape is one value for one type
   [1]
+  $ ../standalone.exe --impl same_event_name.ml -o out.ml
+  File "same_event_name.ml", line 1, characters 18-46:
+  1 | type event = Save | Saved [@event_name "save"] [@@deriving event_shape]
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Error: [silica] the events Save and Saved have the same name "save"
+  [1]
+  $ ../standalone.exe --impl parameter_event.ml -o out.ml
+  File "parameter_event.ml", line 1, characters 0-59:
+  1 | type 'data event = Loaded of 'data [@@deriving event_shape]
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Error: [silica] [@@deriving event_shape] needs an event type with no parameter: a shape is one value for one type
+  [1]

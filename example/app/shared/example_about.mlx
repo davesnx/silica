@@ -1,10 +1,20 @@
 open Silica
 
-type event = Go_back
-type state = About [@@deriving state_shape]
+type event = Go_back [@event_name "go back"] [@@deriving json, event_shape]
+type state = About [@@deriving json, state_shape]
 
 let machine =
-  Machine.make ~id:"about" ~init:About ~shape:state_shape
+  Machine.make ~id:"about" ~init:About
+    ~shape:
+      (Machine.with_codec
+         (Silica_jsonkit.codec ~to_json:state_to_json ~of_json:state_of_json)
+         state_shape
+      )
+    ~events:
+      (Machine.with_codec
+         (Silica_jsonkit.codec ~to_json:event_to_json ~of_json:event_of_json)
+         event_shape
+      )
     ~entry:(fun About -> [ Action.Set_title "About" ])
     (fun About Go_back -> Stay [ Action.Back ])
 

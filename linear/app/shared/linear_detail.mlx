@@ -1,8 +1,9 @@
 open Silica
+open Jsonkit.Primitives
 open Linear_model
 open Linear_routes
 
-type text_field = Title_field | Description_field
+type text_field = Title_field | Description_field [@@deriving json]
 
 type editor = {
   field : text_field;
@@ -12,8 +13,8 @@ type editor = {
 }
 
 type event =
-  | Loaded of (Issues.t, string) Remote.answer
-  | Updated of Issues.t Topic.update
+  | Loaded of (Issues.t, string) Silica_jsonkit.answer
+  | Updated of Issues.t Silica_jsonkit.update
   | Retry
   | Reconnect
   | Reconnected
@@ -23,12 +24,60 @@ type event =
   | Cancel_edit
   | Picker of Linear_pickers.picker option
   | Pick of Change.t
-  | Saved of int * (Change.answer, string) Remote.answer
+  | Saved of int * (Change.answer, string) Silica_jsonkit.answer
   | Toast_closed of string
   | Menu_open of bool
   | Command of string
   | Create_key
   | Keep_editing
+[@@deriving json]
+
+let event_shape =
+  Machine.shape
+    ~name:(function
+      | Loaded answer ->
+          answer_name "loaded" answer
+      | Updated _ ->
+          "updated"
+      | Retry ->
+          "retry"
+      | Reconnect ->
+          "reconnect"
+      | Reconnected ->
+          "reconnected"
+      | Edit _ ->
+          "edit"
+      | Draft_changed _ ->
+          "draft"
+      | Save ->
+          "save"
+      | Cancel_edit ->
+          "cancel edit"
+      | Picker (Some _) ->
+          "picker open"
+      | Picker None ->
+          "picker closed"
+      | Pick _ ->
+          "pick"
+      | Saved (_, Ok (Change.Saved _)) ->
+          "saved"
+      | Saved (_, Ok (Change.Conflict _)) ->
+          "conflict"
+      | Saved (_, (Rejected _ | Failed _)) ->
+          "save failed"
+      | Toast_closed _ ->
+          "toast closed"
+      | Menu_open opened ->
+          "menu open " ^ string_of_bool opened
+      | Command _ ->
+          "command"
+      | Create_key ->
+          "create key"
+      | Keep_editing ->
+          "keep editing"
+      )
+    ~codec:(Silica_jsonkit.codec ~to_json:event_to_json ~of_json:event_of_json)
+    ()
 
 type view_state = {
   number : int;
@@ -265,6 +314,7 @@ let live (state : view_state) =
 
 let machine =
   Machine.make_with_props ~id:"issue-detail" ~init:Loading ~shape:state_shape
+    ~events:event_shape
     ~entry:(fun number -> function
       | Loading ->
           [ Action.Set_title ("ENG-" ^ string_of_int number) ]

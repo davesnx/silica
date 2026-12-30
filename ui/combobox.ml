@@ -61,6 +61,36 @@ type event =
 type state = Closed of data | Open of data | Inline of data
 [@@deriving state_shape]
 
+let event_shape =
+  Machine.shape
+    ~name:(function
+      | Typed _ ->
+          "type"
+      | Move `Next ->
+          "next"
+      | Move `Previous ->
+          "previous"
+      | Move `First ->
+          "first"
+      | Move `Last ->
+          "last"
+      | Show ->
+          "show"
+      | Highlight _ ->
+          "highlight"
+      | Choose_highlighted ->
+          "enter"
+      | Choose _ ->
+          "press"
+      | Escape ->
+          "escape"
+      | Outside_press ->
+          "outside"
+      | Focus_out ->
+          "focus-out"
+      )
+    ()
+
 let input_id (props : props) = props.id ^ "-input"
 let listbox_id (props : props) = props.id ^ "-listbox"
 let option_id (props : props) index =
@@ -168,7 +198,7 @@ let settle (props : props) data : (state, event) Machine.next =
 let machine =
   Machine.make_with_props ~id:"combobox"
     ~init:(Closed { query = ""; highlighted = None; selected = None })
-    ~shape:state_shape
+    ~shape:state_shape ~events:event_shape
     ~owns:(fun props -> function
       | Open _ ->
           Popup.layer ~outside:Outside_press ~focus_out:Focus_out (parts props)

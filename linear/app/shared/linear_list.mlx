@@ -1,10 +1,11 @@
 open Silica
+open Jsonkit.Primitives
 open Linear_model
 open Linear_routes
 
 type event =
-  | Loaded of (Issues.t, string) Remote.answer
-  | Updated of Issues.t Topic.update
+  | Loaded of (Issues.t, string) Silica_jsonkit.answer
+  | Updated of Issues.t Silica_jsonkit.update
   | Retry
   | Reconnect
   | Reconnected
@@ -19,8 +20,56 @@ type event =
   | Menu_open of bool
   | Command of string
   | Create_key
-  | Saved of int * (Change.answer, string) Remote.answer
+  | Saved of int * (Change.answer, string) Silica_jsonkit.answer
   | Toast_closed of string
+[@@deriving json]
+
+let event_shape =
+  Machine.shape
+    ~name:(function
+      | Loaded answer ->
+          answer_name "loaded" answer
+      | Updated _ ->
+          "updated"
+      | Retry ->
+          "retry"
+      | Reconnect ->
+          "reconnect"
+      | Reconnected ->
+          "reconnected"
+      | Filter_open opened ->
+          "filter open " ^ string_of_bool opened
+      | Filter_changed _ ->
+          "filter changed"
+      | Grouping_picked _ ->
+          "grouping picked"
+      | Ordering_picked _ ->
+          "ordering picked"
+      | Toggle_group _ ->
+          "toggle group"
+      | Cursor_next ->
+          "cursor next"
+      | Cursor_previous ->
+          "cursor previous"
+      | Row_focused _ ->
+          "row focused"
+      | Menu_open opened ->
+          "menu open " ^ string_of_bool opened
+      | Command _ ->
+          "command"
+      | Create_key ->
+          "create key"
+      | Saved (_, Ok (Change.Saved _)) ->
+          "saved"
+      | Saved (_, Ok (Change.Conflict _)) ->
+          "conflict"
+      | Saved (_, (Rejected _ | Failed _)) ->
+          "save failed"
+      | Toast_closed _ ->
+          "toast closed"
+      )
+    ~codec:(Silica_jsonkit.codec ~to_json:event_to_json ~of_json:event_of_json)
+    ()
 
 type ready = {
   data : Linear_data.t;
@@ -196,6 +245,7 @@ let live (r : ready) =
 
 let machine =
   Machine.make_with_props ~id:"issue-list" ~init:Loading ~shape:state_shape
+    ~events:event_shape
     ~entry:(fun _ -> function
       | Loading -> [ Action.Set_title "Issues" ] | Ready _ | Failed _ -> []
       )

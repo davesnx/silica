@@ -32,7 +32,7 @@ stayed for half a second.
 {@mlx file=examples/shared/doc_debounce.mlx[
 open Silica
 
-type event = Typed of string | Settle | Clear
+type event = Typed of string | Settle | Clear [@@deriving event_shape]
 
 type state = Empty | Typing of string | Settled of string
 [@@deriving state_shape]
@@ -44,7 +44,7 @@ let typed : string -> (state, event) Machine.next = function
       Reenter (Typing text)
 
 let machine =
-  Machine.make ~id:"debounce" ~init:Empty ~shape:state_shape
+  Machine.make ~id:"debounce" ~init:Empty ~shape:state_shape ~events:event_shape
     ~owns:(function
       | Typing _ -> [ Source.after 500 Settle ] | Empty | Settled _ -> []
       )
@@ -79,6 +79,53 @@ let view (state : state) : event Node.t =
 let component = Component.make machine view
 ]}
 
+{1:events Events and codecs}
+
+The events have a shape too, given to [Machine.make] as [~events]. The deriver
+[[@@deriving event_shape]] makes it from the event variant, with the same rules
+as [state_shape]: [event_shape] for a type [event], the constructor in lower
+case as the name, [[@event_name "x"]] for another name. The checker names the
+edges of the spec with it, and {!Silica.Machine.event_name} gives the name of
+an event (or [""] for a machine with no [events]). A name can say more than the
+constructor: write the shape by hand, for example
+[Machine.shape ~name:(function Loaded (Ok _) -> "loaded ok" | ...) ()].
+
+A shape can also hold a JSON codec of the values (see {!Silica.Codec}), for
+traces and replay: [Machine.shape ~name ~codec ()], or
+{!Silica.Machine.with_codec} on a derived shape. A codec belongs in the shape
+of the states and in the shape of the events. In an app that derives JSON with
+[[@@deriving json]], {!Silica_jsonkit.codec} makes it:
+
+{@ocaml skip[
+type event = Save | Answer of (string, string) Silica_jsonkit.answer
+[@@deriving json, event_shape]
+
+type state = Idle | Saving | Saved of string [@@deriving json, state_shape]
+
+let machine =
+  Machine.make ~id:"save" ~init:Idle
+    ~shape:
+      (Machine.with_codec
+         (Silica_jsonkit.codec ~to_json:state_to_json ~of_json:state_of_json)
+         state_shape
+      )
+    ~events:
+      (Machine.with_codec
+         (Silica_jsonkit.codec ~to_json:event_to_json ~of_json:event_of_json)
+         event_shape
+      )
+    update
+]}
+
+[Silica_jsonkit.answer], [Silica_jsonkit.update], [Silica_jsonkit.status] and
+[Silica_jsonkit.error] are the types of {!Silica.Remote}, {!Silica.Topic} and
+{!Silica.Status} under names that [[@@deriving json]] can use. Without the
+JSON deriver, {!Silica.Remote.answer_codec}, {!Silica.Topic.update_codec} and
+{!Silica.Status.codec} build the codecs of these types. Leave out the codec when
+the events or the states hold closures or other data that is not plain data.
+{!Silica.Machine.event_codec} and {!Silica.Machine.state_codec} read the codecs
+of a machine.
+
 {1:make Make a machine}
 
 [Machine.make ~id ~init ~shape update] makes the machine. [id] names the
@@ -90,6 +137,7 @@ reached. The other options:
 {t
 | Option | Meaning |
 |--------|---------|
+| [events] | The names and the codec of the events (see {!section-events}). |
 | [owns] | The timers, calls and sources of a snapshot (see {!section-owns}). |
 | [entry], [exit] | The actions to run when the machine enters or leaves a state. They get the snapshot. |
 | [final] | The snapshots where the machine stops: a final state handles no event. |
@@ -230,6 +278,7 @@ let subscribe =
     ~rejected:Codec.string
 
 type event = Typed of string | Send | Answer of (string, string) Remote.answer
+[@@deriving event_shape]
 
 type phase = Editing | Sending | Sent of string | Failed of string
 [@@deriving state_shape]
@@ -267,6 +316,7 @@ let machine =
          ~names:(Machine.shape_names phase_shape)
          ()
       )
+    ~events:event_shape
     ~owns:(fun state ->
       match state.phase with
       | Sending ->

@@ -1,4 +1,5 @@
 open Silica
+open Jsonkit.Primitives
 open Linear_model
 
 type props = { comment : Comment.t; own : bool }
@@ -8,16 +9,17 @@ type event =
   | Typed of string
   | Save
   | Cancel
-  | Saved of (Comment.t, string) Remote.answer
+  | Saved of (Comment.t, string) Silica_jsonkit.answer
+[@@deriving json]
 
-type editing = { draft : string; error : string option }
+type editing = { draft : string; error : string option } [@@deriving json]
 
 type state =
   | Viewing
   | Editing of editing
   | Saving of string
   | Edited of Comment.t
-[@@deriving state_shape]
+[@@deriving json, state_shape]
 
 let input_ref id = Ref.make ("comment-" ^ string_of_int id ^ "-input")
 
@@ -26,7 +28,30 @@ let editing (props : props) draft error : (state, event) Machine.next =
     (Editing { draft; error }, [ Action.Focus (input_ref props.comment.id) ])
 
 let machine =
-  Machine.make_with_props ~id:"comment" ~init:Viewing ~shape:state_shape
+  Machine.make_with_props ~id:"comment" ~init:Viewing
+    ~shape:
+      (Machine.with_codec
+         (Silica_jsonkit.codec ~to_json:state_to_json ~of_json:state_of_json)
+         state_shape
+      )
+    ~events:
+      (Machine.shape
+         ~name:(function
+           | Edit ->
+               "edit"
+           | Typed _ ->
+               "typed"
+           | Save ->
+               "save"
+           | Cancel ->
+               "cancel"
+           | Saved answer ->
+               answer_name "saved" answer
+           )
+         ~codec:
+           (Silica_jsonkit.codec ~to_json:event_to_json ~of_json:event_of_json)
+         ()
+      )
     ~owns:(fun props -> function
       | Saving body ->
           [

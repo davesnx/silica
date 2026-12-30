@@ -31,5 +31,9 @@ val make :
   ('i, 'o, 'x) Remote.endpoint ->
   (unit, ('i, 'o, 'x) state, ('i, 'o, 'x) event) Machine.t
 (** [Loading] owns a {!Remote.call} on the endpoint, with [timeout_ms] when
-    given. There is no automatic retry: a [Retrying] state that owns a
-    {!Source.after} timer and counts the attempts is a pattern for the app. *)
+    given. The events are named ["load"], ["retry"], ["settled ok"],
+    ["settled rejected"], ["settled error"] and ["reset"]; the codecs of the
+    endpoint give the machine its event and state codecs (see
+    {!Machine.event_codec}). There is no automatic retry: a [Retrying] state
+    that owns a {!Source.after} timer and counts the attempts is a pattern for
+    the app. *)

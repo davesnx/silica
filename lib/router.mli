@@ -174,4 +174,7 @@ val make :
     so a page machine that sets its own title wins. A change to the same printed
     URL does nothing. [chunks] gives the code that [render] shows with
     {!Node.val-chunk} for a route: the router loads it when a link to that route
-    preloads (see {!val-routes}, [chunked]). *)
+    preloads (see {!val-routes}, [chunked]). The router names its events
+    ["url changed"] and ["preload"], and its codecs write a route as its printed
+    URL and an event as [["Url_changed", url]] or [["Preload", url]] (see
+    {!Machine.event_codec}). *)
