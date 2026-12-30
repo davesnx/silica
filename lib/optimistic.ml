@@ -19,6 +19,8 @@ module type OPTIMISTIC = sig
   val confirmed : t -> value
   val pending : t -> int
   val is_pending : id:int -> t -> bool
+  val fingerprint :
+    value Fingerprint.t -> change Fingerprint.t -> t Fingerprint.t
 end
 
 module Make (Change : CHANGE) = struct
@@ -72,4 +74,9 @@ module Make (Change : CHANGE) = struct
   let confirmed t = t.confirmed
   let pending t = List.length t.pending
   let is_pending ~id t = List.mem_assoc id t.pending
+
+  let fingerprint (Fingerprint.Fingerprint value : value Fingerprint.t)
+      (Fingerprint.Fingerprint change : change Fingerprint.t) : t Fingerprint.t
+      =
+    Fingerprint (Silica ("Optimistic.t", [ value; change ]))
 end

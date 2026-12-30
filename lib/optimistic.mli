@@ -53,6 +53,11 @@ module type OPTIMISTIC = sig
 
   val is_pending : id:int -> t -> bool
   (** The change [id] is pending. *)
+
+  val fingerprint :
+    value Fingerprint.t -> change Fingerprint.t -> t Fingerprint.t
+  (** The fingerprint of {!t} from the ones of the value and the change, for a
+      state type that holds one (see {!Fingerprint}). *)
 end
 
 module Make (Change : CHANGE) :

@@ -36,6 +36,9 @@ module Tags :
     val confirmed : t -> value
     val pending : t -> int
     val is_pending : id:int -> t -> bool
+    val fingerprint :
+      value Silica.Fingerprint.t ->
+      change Silica.Fingerprint.t -> t Silica.Fingerprint.t
   end
 ]}
 
