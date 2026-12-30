@@ -1,0 +1,107 @@
+(library
+ (name replay_fixtures)
+ (wrapped false)
+ (modules save nameless crash upload clock labelled)
+ (libraries silica silica.check silica.jsonkit jsonkit)
+ (preprocess
+  (pps jsonkit.ppx silica.ppx)))
+
+(test
+ (name test_replay)
+ (modules test_replay)
+ (libraries
+  replay_fixtures
+  silica
+  silica.check
+  silica.memory
+  silica.json
+  alcotest))
+
+(executable
+ (name gen_script)
+ (modules gen_script)
+ (libraries replay_fixtures silica silica.check))
+
+(rule
+ (with-stdout-to
+  save_script.ml
+  (run ./gen_script.exe save ignored-event)))
+
+(rule
+ (with-stdout-to
+  save_fixed_script.ml
+  (run ./gen_script.exe save ignored-event Save.fixed)))
+
+(rule
+ (with-stdout-to
+  nameless_script.ml
+  (run ./gen_script.exe nameless accessible-name)))
+
+(rule
+ (with-stdout-to
+  nameless_fixed_script.ml
+  (run ./gen_script.exe nameless accessible-name Nameless.fixed)))
+
+(rule
+ (with-stdout-to
+  crash_script.ml
+  (run ./gen_script.exe crash raised)))
+
+(rule
+ (with-stdout-to
+  upload_retry_script.ml
+  (run ./gen_script.exe upload ignored-event)))
+
+(rule
+ (with-stdout-to
+  upload_error_script.ml
+  (run ./gen_script.exe upload short-error)))
+
+(rule
+ (with-stdout-to
+  labelled_script.ml
+  (run ./gen_script.exe labelled accessible-name)))
+
+(rule
+ (with-stdout-to
+  clock_script.ml
+  (run ./gen_script.exe clock ignored-event)))
+
+(executables
+ (names
+  save_script
+  save_fixed_script
+  nameless_script
+  nameless_fixed_script
+  crash_script
+  upload_retry_script
+  upload_error_script
+  clock_script
+  labelled_script)
+ (modules
+  save_script
+  save_fixed_script
+  nameless_script
+  nameless_fixed_script
+  crash_script
+  upload_retry_script
+  upload_error_script
+  clock_script
+  labelled_script)
+ (libraries replay_fixtures silica silica.check silica.memory))
+
+(cram
+ (deps
+  gen_script.exe
+  save_script.ml
+  save_script.exe
+  save_fixed_script.exe
+  nameless_script.exe
+  nameless_fixed_script.exe
+  crash_script.exe
+  upload_retry_script.ml
+  upload_retry_script.exe
+  upload_error_script.exe
+  clock_script.exe
+  labelled_script.ml
+  labelled_script.exe))

@@ -461,17 +461,21 @@ needs the props its parent rendered:
 Item.component) ])]. A component of a library that another suite checks is
 listed with [Check_suite.elsewhere ~machine ~reason].
 
-The executable has three commands:
+The executable has five commands:
 
 {v
-dune exec ./check/main.exe -- [check] [--json] [--only ID]...
+dune exec ./check/main.exe -- [check] [--json] [--only ID]... [--traces DIR]
 dune exec ./check/main.exe -- golden DIR [--write] [--json]
+dune exec ./check/main.exe -- replay ID TRACE_FILE [--json]
+dune exec ./check/main.exe -- script ID TRACE_FILE [--component EXPR]
 dune exec ./check/main.exe -- rules [--json]
 v}
 
 [silica check] builds and runs [check/main.exe]; [silica check --json] adds
-[--json]. [--only ID] runs the entries with these ids. [rules] lists
-{!Check.val-rules}.
+[--json], and [silica check --traces DIR] adds [--traces DIR].
+[silica replay] and [silica script] run the commands of the same names.
+[--only ID] runs the entries with these ids. [rules] lists
+{!Check.val-rules}. [replay] and [script] are in {!section-replay}.
 
 {2:exit Exit codes}
 
@@ -587,8 +591,8 @@ v}
 phrase that the text report prints. [version] changes only when a field
 changes its meaning or goes away; new fields can appear in the same version.
 [kind] is [path] for every violation today; [waits] and [loop] come with
-temporal properties, in the same shape. [trace_file] is [null] until the
-suite writes traces.
+temporal properties, in the same shape. [trace_file] is the trace file of
+the violation with [--traces DIR], else [null].
 
 A violation of the seeded bug in [test/check_suite/]: the saved state shows
 the Save button, and the update ignores it there.
@@ -608,3 +612,76 @@ From [test/check_suite/run.t]:
             "view": "text \"Saved\"\nbutton \"Save\" [press]\n",
             "kind": "path",
 ]}
+
+{2:replay Replay a finding}
+
+A violation can run again, without a search. [check --traces DIR] writes each
+violation as a trace file [DIR/<id>-<n>.jsonl], by {!Check.export}: the start,
+then each step with its cause, the answer of each call, the actions, and the
+event and snapshot data when the machine has codecs (see {!Silica.Trace}).
+
+[replay ID TRACE_FILE] runs the steps through the check of [ID], by
+{!Check.replay_trace}, and prints each step with the rules that fail there:
+
+From [test/check_suite/run.t]:
+{v
+replay save: traces/save-1.jsonl
+start: editing
+1. editing -> saved: save, by the view offers press on button "Save" at form > button[2]
+2. saved -> saved: save, by the view offers press on button "Save" at div > button
+  fails ignored-event: In state saved, the view offers press on button "Save" at div > button gives the event save, and the update returns Ignore.
+    hint: Handle save in state saved, or do not offer it there: disable the element with Machine.can, or leave its timer or call out of owns of saved.
+state: saved
+view:
+  text "Saved"
+  button "Save" [press]
+the last step breaks a rule (exit 1)
+v}
+
+It exits [0] when the steps replay and no rule fails at the last one, [1] when
+a rule fails there or a step is no longer offered, and [3] when the trace does
+not read. In OCaml, {!Check.val-replay} takes a list of inputs and
+{!Check.replay_trace} a trace; both give the state, the view, the actions and
+the failing rules of each step.
+
+[script ID TRACE_FILE] prints a test of the same steps for
+{!Silica_memory}, by {!Check.script}: it finds each element by its role and
+name, answers each pending call, moves the clock to each timer, and ends with
+a check of the rule, which fails while the bug is there. The generated test of
+the seeded bug of [silica new]:
+
+From [test/new/run.t]:
+{@ocaml skip[
+  let () =
+    let page = Memory.mount Counter.component in
+    Memory.press (Memory.by_role page Accessibility.Button ~name:"Save");
+    match Memory.all_by_role page Accessibility.Button ~name:"Save" with
+    | button :: _ when Memory.attribute button "disabled" = None ->
+        Memory.press button;
+        if last_change page = Transition.Unhandled then
+          fail broken
+    | _ ->
+        ()
+]}
+
+The last check depends on the rule: for [ignored-event], the update must
+handle the last input while the view offers it; for [raised], no error reaches
+[on_error]; for a rule of the view, {!Check.view_violations} of that rule is
+empty on the view of the memory platform; for any other rule or a property,
+the view is not the view that broke it.
+
+Some steps have no input in the memory platform, and then [script] prints why
+on standard error, writes no test and exits [1]:
+
+- a timer that fires before another running timer that is due earlier. The
+  checker keeps abstract time: any running timer can fire next, so it finds
+  races that slow devices and throttled tabs can make. The memory clock keeps
+  real time, so it cannot make that order;
+- an event from [~inputs], which no element of the view gives;
+- a Live update, a held source, or the result of an action, which the memory
+  platform gives at once.
+
+Use [replay] for those. {!Silica_memory.val-replay} runs a trace, of the checker
+or recorded in a runtime, in the memory platform and says at which step it
+differs, or why a step cannot run there.
+
