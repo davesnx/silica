@@ -398,11 +398,13 @@ let test_landing_chart () =
   let names = List.map (fun (s : Silica.Spec.state) -> s.name) spec.states in
   Alcotest.(check (list string))
     "every state of the save machine"
-    (List.sort compare (Silica.Machine.shape_names Landing_save.state_shape))
+    (List.sort compare
+       (Option.value ~default:[] (Silica.Machine.states Landing_save.machine))
+    )
     (List.sort compare names);
   Alcotest.(check string)
     "the initial state"
-    ((Silica.Machine.shape_name Landing_save.state_shape)
+    (Silica.Machine.name Landing_save.machine
        (Silica.Machine.init Landing_save.machine)
     )
     spec.init;
