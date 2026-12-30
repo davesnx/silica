@@ -47,7 +47,12 @@ type sample = Check_model.sample
 let answers = Check_model.answers
 let states = Check_model.states
 
-type ('p, 'e) input = ('p, 'e) Check_model.input = Event of 'e | Props of 'p
+type child_event = Check_model.child_event
+
+type ('p, 'e) input = ('p, 'e) Check_model.input =
+  | Event of 'e
+  | Props of 'p
+  | In_child of child_event
 
 type 's app_state = 's Check_model.app_state = {
   router : 's;
@@ -60,6 +65,77 @@ type 'e app_event = 'e Check_model.app_event =
   | Link of Url.t
   | Browser_back
   | Browser_forward
+  | In_child of child_event
+
+let property_finding (Always { name; hint; condition }) context =
+  if condition context then
+    []
+  else
+    [
+      {
+        Check_rules.rule = name;
+        element = None;
+        values = [ ("property", name) ];
+        custom =
+          Some
+            ( Check_rules.property_message,
+              Option.value hint ~default:Check_rules.property_hint
+            );
+      };
+    ]
+
+let property_name (Always { name; _ }) = name
+
+type child = Check_model.child
+
+let child ?(samples = []) ?(inputs = fun _ -> []) ?(within = fun _ -> true)
+    ?(max_instances = 2) ?(properties = []) (component : (_, _, _) Component.t)
+    =
+  if max_instances < 1 then
+    raise
+      (Invalid_check
+         ("the child "
+         ^ Machine.id component.machine
+         ^ " has max_instances below 1: give at least 1"
+         )
+      );
+  Check_model.Child
+    {
+      component;
+      samples;
+      inputs;
+      within;
+      max_instances;
+      names = List.map property_name properties;
+      check =
+        (fun ~snapshot ~view ~event ~name ->
+          List.concat_map
+            (fun property ->
+              property_finding property { snapshot; view; event; name }
+            )
+            properties
+        );
+    }
+
+let lift_property own_of (Always { name; hint; condition }) =
+  Always
+    {
+      name;
+      hint;
+      condition =
+        (fun context ->
+          condition
+            {
+              snapshot = context.snapshot;
+              view = Check_tree.restrict own_of context.view;
+              event = Option.bind context.event own_of;
+              name = context.name;
+            }
+        );
+    }
+
+let child_names children =
+  List.concat_map (fun (Check_model.Child listed) -> listed.names) children
 
 type ('s, 'ev) t =
   | Check : {
@@ -69,6 +145,7 @@ type ('s, 'ev) t =
       max_violations : int;
       within : 's -> bool;
       properties : ('s, 'e) property list;
+      names : string list;
       allow : allowance list;
     }
       -> ('s, 'ev) t
@@ -78,21 +155,56 @@ let id (Check check) = Lazy.force check.id
 let component ?(max_states = 100_000) ?(max_violations = 50)
     ?(within = fun _ -> true) ?(inputs = fun _ -> []) ?(props = [])
     ?(samples = []) ?(arrivals = 2) ?(keys = Check_rules.default_keys)
-    ?(properties = []) ?(allow = []) (component : (_, _, _) Component.t) =
-  Check
-    {
-      id = lazy (Machine.id component.machine);
-      build =
-        (fun () ->
-          Check_model.component_model ~client_only:false ~keys ~inputs ~props
-            ~samples ~arrivals component
-        );
-      max_states;
-      max_violations;
-      within;
-      properties;
-      allow;
-    }
+    ?(children = []) ?(properties = []) ?(allow = [])
+    (component : (_, _, _) Component.t) =
+  let flat () =
+    Check_model.component_model ~client_only:false ~keys ~inputs ~props ~samples
+      ~arrivals component
+  in
+  let own_of : (_, _) input -> _ = function
+    | Event event ->
+        Some event
+    | Props _ | In_child _ ->
+        None
+  in
+  match children with
+  | [] ->
+      Check
+        {
+          id = lazy (Machine.id component.machine);
+          build = flat;
+          max_states;
+          max_violations;
+          within;
+          properties;
+          names = [];
+          allow;
+        }
+  | children ->
+      Check
+        {
+          id = lazy (Machine.id component.machine);
+          build =
+            (fun () ->
+              Check_tree.joint ~keys ~arrivals
+                ~own:(fun event : (_, _) input -> Event event)
+                ~own_of
+                ~into:(fun child_event : (_, _) input -> In_child child_event)
+                ~out_of:(function
+                  | (In_child child_event : (_, _) input) ->
+                      Some child_event
+                  | Event _ | Props _ ->
+                      None
+                  )
+                ~children (flat ())
+            );
+          max_states;
+          max_violations;
+          within;
+          properties = List.map (lift_property own_of) properties;
+          names = child_names children;
+          allow;
+        }
 
 let live ?(max_states = 100_000) ?(max_violations = 50)
     ?(within = fun _ -> true) ?(inputs = fun _ -> []) ?(samples = [])
@@ -110,35 +222,72 @@ let live ?(max_states = 100_000) ?(max_violations = 50)
       max_violations;
       within;
       properties;
+      names = [];
       allow;
     }
 
 let app ?(max_states = 100_000) ?(max_violations = 50) ?(within = fun _ -> true)
     ?(max_history = 4) ?(inputs = fun _ -> []) ?(samples = []) ?(arrivals = 2)
-    ?(keys = Check_rules.default_keys) ?(properties = []) ?(allow = []) ~routes
-    ~parse ~print ?is_not_found ~url_event root =
-  Check
-    {
-      id =
-        lazy
-          ( match routes with
-          | [] ->
-              raise
-                (Invalid_check "Check.app needs at least one route in ~routes")
-          | first :: _ ->
-              Machine.id (root (print first)).Component.machine
-          );
-      build =
-        (fun () ->
-          Check_model.app_model ~keys ~max_history ~inputs ~samples ~arrivals
-            ~routes ~parse ~print ?is_not_found ~url_event root
-        );
-      max_states;
-      max_violations;
-      within;
-      properties;
-      allow;
-    }
+    ?(keys = Check_rules.default_keys) ?(pages = []) ?(properties = [])
+    ?(allow = []) ~routes ~parse ~print ?is_not_found ~url_event root =
+  let id =
+    lazy
+      ( match routes with
+      | [] ->
+          raise (Invalid_check "Check.app needs at least one route in ~routes")
+      | first :: _ ->
+          Machine.id (root (print first)).Component.machine
+      )
+  in
+  let flat () =
+    Check_model.app_model ~keys ~max_history ~inputs ~samples ~arrivals ~routes
+      ~parse ~print ?is_not_found ~url_event root
+  in
+  let own_of : _ app_event -> _ = function
+    | Event event ->
+        Some event
+    | Link _ | Browser_back | Browser_forward | In_child _ ->
+        None
+  in
+  match pages with
+  | [] ->
+      Check
+        {
+          id;
+          build = flat;
+          max_states;
+          max_violations;
+          within;
+          properties;
+          names = [];
+          allow;
+        }
+  | pages ->
+      Check
+        {
+          id;
+          build =
+            (fun () ->
+              Check_tree.joint ~keys ~arrivals
+                ~own:(fun event -> Event event)
+                ~own_of
+                ~into:(fun child_event -> In_child child_event)
+                ~out_of:(function
+                  | In_child child_event ->
+                      Some child_event
+                  | Event _ | Link _ | Browser_back | Browser_forward ->
+                      None
+                  )
+                ~link:(fun href -> Link (Url.of_string href))
+                ~children:pages (flat ())
+            );
+          max_states;
+          max_violations;
+          within;
+          properties = List.map (lift_property own_of) properties;
+          names = child_names pages;
+          allow;
+        }
 
 type cause = Check_model.cause =
   | View of {
@@ -200,6 +349,7 @@ type ('s, 'ev) report = {
   allowed : (allowance * int) list;
   not_explored : string list;
   children : children;
+  machines : (string * int) list;
   specs : Spec.t list;
   paths : (string * 'ev step list) list;
   views : (string * string) list;
@@ -214,8 +364,8 @@ type rule = Check_rules.rule = {
 
 let rules = Check_rules.rules
 
-let validate ~properties allow =
-  let names = List.map (fun (Always { name; _ }) -> name) properties in
+let validate ~properties ~children allow =
+  let names = List.map property_name properties @ children in
   List.iter
     (fun (allowance : allowance) ->
       if String.trim allowance.reason = "" then
@@ -242,36 +392,20 @@ let validate ~properties allow =
     allow
 
 let property_rule (type n e ev) (model : (n, _, ev, e) Check_model.model)
-    (Always { name; hint; condition }) : (n, e, ev) Check_search.rule =
-  ( "property \"" ^ name ^ "\"",
+    property : (n, e, ev) Check_search.rule =
+  ( "property \"" ^ property_name property ^ "\"",
     fun node view _ event ->
-      if
-        condition
-          {
-            snapshot = model.snapshot node;
-            view;
-            event = Option.bind event model.event_of;
-            name = model.name node;
-          }
-      then
-        []
-      else
-        [
-          {
-            Check_rules.rule = name;
-            element = None;
-            values = [ ("property", name) ];
-            custom =
-              Some
-                ( Check_rules.property_message,
-                  Option.value hint ~default:Check_rules.property_hint
-                );
-          };
-        ]
+      property_finding property
+        {
+          snapshot = model.snapshot node;
+          view;
+          event = Option.bind event model.event_of;
+          name = model.name node;
+        }
   )
 
 let run (type s ev) (Check check : (s, ev) t) : (s, ev) report =
-  validate ~properties:check.properties check.allow;
+  validate ~properties:check.properties ~children:check.names check.allow;
   let model = check.build () in
   let dead_end node view moves _ =
     if
@@ -288,6 +422,7 @@ let run (type s ev) (Check check : (s, ev) t) : (s, ev) report =
       ("view", fun _ view _ _ -> Check_rules.view_rules view);
       ("view", dead_end);
       ("machine", fun node view _ _ -> model.state_rules node view);
+      ("child", fun node view _ event -> model.tree.rules node view event);
     ]
     @ List.map (property_rule model) check.properties
   in
@@ -297,22 +432,52 @@ let run (type s ev) (Check check : (s, ev) t) : (s, ev) report =
       ~within:(fun node -> check.within node)
       ~allow:check.allow
   in
-  let step_of parent (move : _ Check_model.move) target =
+  let step_of parent (move : _ Check_model.move) ~next ~target =
     let node = Dynarray.get result.nodes parent in
-    {
-      input = move.event;
-      event = model.event_name move.event;
-      cause = model.cause node (model.view node) move;
-      instance = "0";
-      machine = model.machine;
-      from = model.name node;
-      target;
-    }
+    let cause = model.cause node (model.view node) move in
+    match model.tree.actor move.event with
+    | None ->
+        {
+          input = move.event;
+          event = model.event_name move.event;
+          cause;
+          instance = "0";
+          machine = model.machine;
+          from = model.name node;
+          target;
+        }
+    | Some (instance, machine) ->
+        let state node =
+          Option.value ~default:"(ended)" (model.tree.state_of node instance)
+        in
+        let next =
+          match next with
+          | Some next ->
+              Some next
+          | None -> (
+              match model.step node move with
+              | next, _, _ ->
+                  Some next
+              | exception _ ->
+                  None
+            )
+        in
+        {
+          input = move.event;
+          event = model.event_name move.event;
+          cause;
+          instance;
+          machine;
+          from = state node;
+          target =
+            (match next with Some next -> state next | None -> state node);
+        }
   in
   let path index =
     List.map
       (fun (parent, move, child) ->
-        step_of parent move (model.name (Dynarray.get result.nodes child))
+        let next = Dynarray.get result.nodes child in
+        step_of parent move ~next:(Some next) ~target:(model.name next)
       )
       (Check_search.path result.parents index)
   in
@@ -325,13 +490,22 @@ let run (type s ev) (Check check : (s, ev) t) : (s, ev) report =
         let last =
           match (found.prefix, found.last) with
           | Some index, Some (move, target) ->
-              [ step_of index move target ]
+              [ step_of index move ~next:None ~target ]
           | _ ->
               []
         in
+        let message =
+          match List.rev last with
+          | { instance; machine; from; _ } :: _ when instance <> "0" ->
+              Printf.sprintf
+                "%s The child %s at instance %s took this step in its state %s."
+                found.message machine instance from
+          | _ ->
+              found.message
+        in
         {
           rule = found.rule;
-          message = found.message;
+          message;
           hint = found.hint;
           counterexample = Path (prefix @ last);
           state = found.state;
@@ -383,8 +557,16 @@ let run (type s ev) (Check check : (s, ev) t) : (s, ev) report =
     violations;
     unreached = List.rev unreached;
     allowed;
-    not_explored = result.not_explored;
+    not_explored =
+      List.sort_uniq String.compare (result.not_explored @ model.tree.not_run ());
     children = result.children;
+    machines =
+      ( match model.tree.counts () with
+      | [] ->
+          [ (model.machine, Dynarray.length result.nodes) ]
+      | counts ->
+          counts
+      );
     specs = model.specs ();
     paths = List.map (fun (name, index) -> (name, path index)) result.firsts;
     views = result.views;

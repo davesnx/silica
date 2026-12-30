@@ -330,3 +330,14 @@
  (name runtest)
  (deps
   (alias spec)))
+
+(test
+ (name test_linear_joint)
+ (modules test_linear_joint)
+ (libraries
+  unix
+  silica
+  silica.check
+  linear_checks
+  silica_linear_app_native
+  alcotest))

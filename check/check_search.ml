@@ -173,7 +173,7 @@ let run ~(model : ('n, 's, 'ev, 'e) Check_model.model)
         raise (closure_error machine)
   in
   let add parent node view =
-    if within (model.snapshot node) then
+    if within (model.snapshot node) && model.tree.inside node then
       let hash = Hashtbl.hash_param 100 200 node in
       let bucket = Option.value ~default:[] (Hashtbl.find_opt seen hash) in
       let known =

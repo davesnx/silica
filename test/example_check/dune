@@ -300,3 +300,14 @@
  (name runtest)
  (deps
   (alias spec)))
+
+(test
+ (name test_example_joint)
+ (modules test_example_joint)
+ (libraries
+  unix
+  silica
+  silica.check
+  example_checks
+  silica_example_app_native
+  alcotest))

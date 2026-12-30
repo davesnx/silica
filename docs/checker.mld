@@ -223,9 +223,9 @@ checked.
 
 {1:children Children}
 
-The checker does not run a child component inside the check of its parent. A
-report lists each child in [not_explored], and keeps the props that the
-parent gave in [children]. Check the child alone with those props:
+By default the checker does not run a child component inside the check of its
+parent. A report lists each child in [not_explored], and keeps the props that
+the parent gave in [children]. Check the child alone with those props:
 
 {@ocaml[
 # let children =
@@ -242,6 +242,69 @@ val props : string list = ["Adults"; "Children"]
         Doc_stepper.component)).states;;
 - : int = 8
 ]}
+
+A child alone cannot show a bug between the parent and the child: props that
+the parent gives at the wrong moment, an [output] event that the parent
+handles wrongly, a child that ends while it still waits for an answer. To see
+these, list the child with {!Check.val-child} in [children]: its machine then
+runs inside the check of the parent, as {!Silica.Instance} runs it in a page.
+Each instance starts with the props of its node, gets new props through
+[on_props], sends its [output] and [on_final] events to the parent, and ends
+when its node goes away. Its view takes the place of its node, so the view
+rules and the properties see the whole page.
+
+{@ocaml[
+# let report =
+    Check.run
+      (Check.component
+         ~children:
+           [
+             Check.child
+               ~within:(fun (Doc_stepper.Count count) -> count <= 2)
+               Doc_stepper.component;
+           ]
+         ~properties:
+           [
+             Check.always ~name:"the guests are the sum of the steppers"
+               (Check.holds (fun (Doc_party.Party party) view ->
+                    let text = Silica.View_text.to_string view in
+                    let shows needle =
+                      let length = String.length needle in
+                      let rec scan index =
+                        index + length <= String.length text
+                        && (String.sub text index length = needle
+                           || scan (index + 1))
+                      in
+                      scan 0
+                    in
+                    shows (Printf.sprintf "Adults: %d" party.adults)
+                    && shows (Printf.sprintf "Children: %d" party.children)));
+           ]
+         Doc_party.component)
+  in
+  (Check.passed report, report.states, report.machines);;
+- : bool * int * (string * int) list =
+(true, 9, [("party", 9); ("stepper", 8)])
+]}
+
+A step of a child has [instance] and [machine] set, such as
+["0/#adults:stepper"]: the instance path is the place of the node in the
+view of its parent, its key, and its machine id. A violation inside a child
+names that instance in its message.
+
+The state space of a joint check is the product of the parent and its running
+children, so it grows fast. These bounds keep it small, and each one is in
+your hands:
+
+- Only the listed children run. The others stay in [not_explored].
+- [max_instances] (default 2) instances of each listed machine run at once.
+  Two find the bugs between siblings; more seldom add any. A further instance
+  shows the view of its start state, takes no step, and is listed in
+  [not_explored].
+- Each child has its own [samples], [inputs] and [within].
+- [max_states] of the check bounds the joint snapshots, and [machines] in the
+  report counts the distinct snapshots of each machine, so you can see which
+  one to bound.
 
 {1:live Live components}
 
@@ -290,8 +353,11 @@ hold:
 ]}
 
 The pages of this example are plain nodes, so they are part of the check. A
-page that is a component node is listed in [not_explored]: check it alone,
-as a child.
+page that is a component node is listed in [not_explored]: check it alone, as
+a child, or list it in [pages] (a list of {!Check.val-child}) to run it inside
+the router check. Links in a page are then followed, and the navigation
+actions of the page change the history. Check a router with one or a few pages
+at a time, so that the product of the router and its pages stays small.
 
 {1:quint Diagrams and Quint}
 
