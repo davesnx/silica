@@ -82,14 +82,19 @@ val main : ?argv:string array -> entry list -> unit
     main.exe rules [--json]
     v}
     [check] is the default. With [--traces DIR], each violation is also written
-    as a trace file [DIR/<id>-<n>.jsonl] ({!Check.export}), and the JSON gives
-    its path in [trace_file]. [golden DIR] runs every entry and compares the
-    golden files in [DIR] (see {!golden}). [replay ID TRACE_FILE] replays the
-    trace in the check of the machine [ID] ({!Check.replay_trace}) and prints
-    each step with the rules that fail there: exit [0] when no rule fails at the
-    last step, [1] when one does or a step is not enabled, [3] when the trace
-    does not read. [script ID TRACE_FILE] prints a [Silica_memory] test that
-    reproduces the counterexample ({!Check.script}); when the steps cannot run
-    in [Silica_memory], it prints why on standard error and exits with [1].
-    [rules] lists {!Check.val-rules}. Bad arguments print the usage on standard
-    error and exit with [3]. *)
+    as a trace file [DIR/<id>_<rule>_<state>.jsonl] ({!Check.export}; the state
+    is cut to 20 characters, and a second violation with the same name gets
+    [_2], and so on), and the JSON gives its path in [trace_file] and the name
+    of its [script] test in [test_file] ([test/<id>_<rule>_<state>_replay.ml]).
+    [golden DIR] runs every entry and compares the golden files in [DIR] (see
+    {!golden}). [replay ID TRACE_FILE] replays the trace in the check of the
+    machine [ID] ({!Check.replay_trace}) and prints each step with the rules
+    that fail there: exit [0] when no rule fails at the last step, [1] when one
+    does or a step is not enabled, [3] when the trace does not read.
+    [script ID TRACE_FILE] prints a [Silica_memory] test that reproduces the
+    counterexample ({!Check.script}), formatted by [ocamlformat] with the
+    configuration of the project when [ocamlformat] is on the path, and says on
+    standard error which file to save it in ([test/<trace name>_replay.ml]);
+    when the steps cannot run in [Silica_memory], it prints why on standard
+    error and exits with [1]. [rules] lists {!Check.val-rules}. Bad arguments
+    print the usage on standard error and exit with [3]. *)

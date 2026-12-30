@@ -58,17 +58,19 @@ Run every command from this directory.
   fix the machine or the view. Do not loosen the check. To drive the fix with
   a red test:
   1. `silica check --traces traces` writes each violation as
-     `traces/<id>-<n>.jsonl`; the JSON gives the file in `trace_file`.
-  2. `silica script <id> traces/<id>-<n>.jsonl > test/<id>_replay.ml`
+     `traces/<id>_<rule>_<state>.jsonl`; the report names the trace file and
+     the test file of each violation (`trace_file` and `test_file` in the
+     JSON).
+  2. `silica script <id> traces/<name>.jsonl > test/<name>_replay.ml`
      prints a `Silica_memory` test of the same steps (press the button by role
      and name, answer the call, move the clock). Its last line is one
      `Check_expect` assertion that fails with the rule and its hint while the
-     bug is there. Do not edit that line to make the test pass. Add `<id>_replay` to the names in `test/dune`, run `dune fmt`
-     and `dune test`, and see it fail. Keep it as a regression test after the
+     bug is there. Do not edit that line to make the test pass. Add `<name>_replay` to the names in
+     `test/dune`, run `dune test`, and see it fail. Keep it as a regression test after the
      fix.
   3. When `silica script` says a step cannot run in `Silica_memory` (a timer
      that real time fires later, a Live update, a held source, an event from
-     the inputs of the check), use `silica replay <id> traces/<id>-<n>.jsonl`:
+     the inputs of the check), use `silica replay <id> traces/<name>.jsonl`:
      it prints each step and the rules that fail there. Exit 0: the steps
      replay and no rule fails at the end; 1: a rule fails, or a step is no
      longer offered (read which).
