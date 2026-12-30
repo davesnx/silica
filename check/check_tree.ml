@@ -11,14 +11,28 @@ type running = {
 
 type 'n joint = { root : 'n; running : running list }
 
-type ('p, 's, 'e) runtime = {
-  index : int;
+type ('p, 's, 'e) runs = {
   options : ('p, 's, 'e) Check_model.listed;
-  machine : ('p, 's, 'e) Machine.t;
-  witness : ('p * 's * 'e) Type.Id.t;
   host : 'e Check_model.host;
   recorder : Check_model.recorder;
   worlds : ('p, 's, 'e) Check_model.world Check_model.table;
+}
+
+type ('p, 's, 'e) contracted = {
+  contract : ('p, 's, 'e) Check_contract.t;
+  points : 'p Check_contract.point Check_model.table;
+}
+
+type ('p, 's, 'e) behaviour =
+  | Runs of ('p, 's, 'e) runs
+  | Assumed of ('p, 's, 'e) contracted
+
+type ('p, 's, 'e) runtime = {
+  index : int;
+  machine : ('p, 's, 'e) Machine.t;
+  witness : ('p * 's * 'e) Type.Id.t;
+  max_instances : int;
+  behaviour : ('p, 's, 'e) behaviour;
   mutable drawn : int;
 }
 
@@ -302,24 +316,81 @@ let joint (type n s ev e)
     (n joint, s, ev, ev) Check_model.model =
   let all_texts =
     texts
-    @ List.concat_map (fun (Check_model.Child listed) -> listed.texts) children
+    @ List.concat_map
+        (function
+          | Check_model.Child listed ->
+              listed.texts
+          | Check_model.Assumed _ ->
+              []
+          )
+        children
   in
   let runtimes =
     Array.of_list
       (List.mapi
-         (fun index (Check_model.Child listed) ->
-           let machine = listed.component.machine in
-           Runtime
-             {
-               index;
-               options = listed;
-               machine;
-               witness = Machine.type_id machine;
-               host = Check_model.host ~samples:listed.samples ~arrivals;
-               recorder = Check_model.recorder ();
-               worlds = Check_model.table ();
-               drawn = 0;
-             }
+         (fun index child ->
+           match child with
+           | Check_model.Child listed ->
+               let machine = listed.component.machine in
+               Runtime
+                 {
+                   index;
+                   machine;
+                   witness = Machine.type_id machine;
+                   max_instances = listed.max_instances;
+                   behaviour =
+                     Runs
+                       {
+                         options = listed;
+                         host =
+                           Check_model.host ~samples:listed.samples ~arrivals;
+                         recorder = Check_model.recorder ();
+                         worlds = Check_model.table ();
+                       };
+                   drawn = 0;
+                 }
+           | Check_model.Assumed assumed ->
+               let machine = assumed.component.machine in
+               let contract = assumed.contract in
+               ( match
+                   List.filter
+                     (fun key -> not (List.mem key contract.keys))
+                     keys
+                 with
+               | [] ->
+                   ()
+               | missing ->
+                   raise
+                     (Check_model.Invalid_check
+                        (Printf.sprintf
+                           "the contract of %s comes from the check %s, which \
+                            did not press %s; give these ~keys to that check"
+                           (Machine.id machine) contract.check
+                           (String.concat ", " (List.map Key.to_string missing))
+                        )
+                     )
+               );
+               if arrivals > contract.arrivals then
+                 raise
+                   (Check_model.Invalid_check
+                      (Printf.sprintf
+                         "the contract of %s comes from the check %s, which \
+                          delivered %d arrivals, fewer than the %d of this \
+                          check; give ~arrivals:%d to that check"
+                         (Machine.id machine) contract.check contract.arrivals
+                         arrivals arrivals
+                      )
+                   );
+               Runtime
+                 {
+                   index;
+                   machine;
+                   witness = Machine.type_id machine;
+                   max_instances = assumed.max_instances;
+                   behaviour =
+                     Assumed { contract; points = Check_model.table () };
+                   drawn = 0;
+                 }
          )
          children
       )
@@ -350,8 +421,12 @@ let joint (type n s ev e)
       None runtimes
   in
   let world_of : type p r c.
-      (p, r, c) runtime -> running -> (p, r, c) Check_model.world =
-   fun runtime entry -> Dynarray.get runtime.worlds.values entry.world
+      (p, r, c) runs -> running -> (p, r, c) Check_model.world =
+   fun runs entry -> Dynarray.get runs.worlds.values entry.world
+  in
+  let point_of : type p r c.
+      (p, r, c) contracted -> running -> p Check_contract.point =
+   fun contracted entry -> Dynarray.get contracted.points.values entry.world
   in
   let lift_child : type p r c. (p, r, c) runtime -> string -> c -> ev =
    fun runtime instance event ->
@@ -364,29 +439,6 @@ let joint (type n s ev e)
            event;
          }
       )
-  in
-  let navigation_of : type c. c Action.host list -> e Action.host list =
-   fun actions ->
-    List.filter_map
-      (function
-        | Action.Run (Action.Navigate url) ->
-            Some (Action.Run (Action.Navigate url))
-        | Action.Run (Action.Replace url) ->
-            Some (Action.Run (Action.Replace url))
-        | Action.Run Action.Back ->
-            Some (Action.Run Action.Back)
-        | Action.Run Action.Forward ->
-            Some (Action.Run Action.Forward)
-        | Action.Run Action.Reload ->
-            Some (Action.Run Action.Reload)
-        | Action.Run (Action.Resume navigation) ->
-            Some (Action.Run (Action.Resume navigation))
-        | Action.Run Action.Revert_navigation ->
-            Some (Action.Run Action.Revert_navigation)
-        | _ ->
-            None
-        )
-      actions
   in
   let remounts actions =
     List.exists
@@ -405,7 +457,7 @@ let joint (type n s ev e)
         (List.map (Action.map_host (lift_child runtime instance)) actions)
         effects.actions;
     effects.navigation <-
-      List.rev_append (navigation_of actions) effects.navigation;
+      List.rev_append (Check_contract.navigation_of actions) effects.navigation;
     if remounts actions then effects.remounts <- instance :: effects.remounts
   in
   let emit_root effects actions =
@@ -419,20 +471,21 @@ let joint (type n s ev e)
       (p, r, c) runtime ->
       string ->
       Check_model.kind ->
-      from:r option ->
-      (p, r, c) Check_model.world ->
+      from:string ->
+      target:string ->
+      props:p ->
+      snapshot:r option ->
       Machine.how ->
       c option ->
       c Action.host list ->
       (s, ev) Check_model.part =
-   fun runtime instance kind ~from world how event actions ->
+   fun runtime instance kind ~from ~target ~props ~snapshot how event actions ->
     let machine = runtime.machine in
     {
       Check_model.instance;
       machine = Machine.id machine;
-      from =
-        (match from with Some from -> Machine.name machine from | None -> "");
-      target = Machine.name machine world.s;
+      from;
+      target;
       how;
       kind;
       event = Option.map (lift_child runtime instance) event;
@@ -440,13 +493,54 @@ let joint (type n s ev e)
       props =
         ( match kind with
         | Check_model.Start | Check_model.New_props ->
-            encoded (Machine.props_codec machine) world.props
+            encoded (Machine.props_codec machine) props
         | Check_model.Own | Check_model.Reaction _ | Check_model.End ->
             None
         );
-      snapshot = encoded (Machine.state_codec machine) world.s;
+      snapshot = Option.bind snapshot (encoded (Machine.state_codec machine));
       actions = List.map Transition.describe actions;
     }
+  in
+  let world_part : type p r c.
+      (p, r, c) runtime ->
+      string ->
+      Check_model.kind ->
+      from:r option ->
+      (p, r, c) Check_model.world ->
+      Machine.how ->
+      c option ->
+      c Action.host list ->
+      (s, ev) Check_model.part =
+   fun runtime instance kind ~from world how event actions ->
+    let name = Machine.name runtime.machine in
+    child_part runtime instance kind
+      ~from:(match from with Some from -> name from | None -> "")
+      ~target:(name world.s) ~props:world.props ~snapshot:(Some world.s) how
+      event actions
+  in
+  let contract_part : type p r c.
+      (p, r, c) runtime ->
+      (p, r, c) Check_contract.t ->
+      string ->
+      Check_model.kind ->
+      from:p Check_contract.point option ->
+      next:int ->
+      r ->
+      Machine.how ->
+      c option ->
+      c Action.host list ->
+      (s, ev) Check_model.part =
+   fun runtime contract instance kind ~from ~next target how event actions ->
+    child_part runtime instance kind
+      ~from:
+        ( match from with
+        | Some point ->
+            Check_contract.name_of contract point
+        | None ->
+            ""
+        )
+      ~target:contract.states.(next).name ~props:contract.states.(next).props
+      ~snapshot:(Some target) how event actions
   in
   let root_part kind ~from root how event actions : (s, ev) Check_model.part =
     {
@@ -466,14 +560,32 @@ let joint (type n s ev e)
   let end_child : type p r c.
       (s, ev, e) effects -> (p, r, c) runtime -> running -> unit =
    fun effects runtime entry ->
-    let world = world_of runtime entry in
-    let actions = Machine.exit_with_props runtime.machine world.props world.s in
-    emit_child effects runtime entry.instance actions;
-    if logging effects then
-      log effects
-        (child_part runtime entry.instance Check_model.End ~from:(Some world.s)
-           world Machine.Kept None actions
-        )
+    match runtime.behaviour with
+    | Runs runs ->
+        let world = world_of runs entry in
+        let actions =
+          Machine.exit_with_props runtime.machine world.props world.s
+        in
+        emit_child effects runtime entry.instance actions;
+        if logging effects then
+          log effects
+            (world_part runtime entry.instance Check_model.End
+               ~from:(Some world.s) world Machine.Kept None actions
+            )
+    | Assumed contracted -> (
+        match point_of contracted entry with
+        | Check_contract.At index ->
+            let state = contracted.contract.states.(index) in
+            emit_child effects runtime entry.instance state.exit;
+            if logging effects then
+              log effects
+                (child_part runtime entry.instance Check_model.End
+                   ~from:state.name ~target:state.name ~props:state.props
+                   ~snapshot:None Machine.Kept None state.exit
+                )
+        | Check_contract.Stuck _ ->
+            ()
+      )
   in
   let queue effects ~sender events =
     effects.pending <-
@@ -649,86 +761,166 @@ let joint (type n s ev e)
                 )
             in
             let room =
-              runtime.options.max_instances - running runtime.index - waiting
+              runtime.max_instances - running runtime.index - waiting
             in
             if existing = None && room <= 0 then (
               frozen.(runtime.index) <- frozen.(runtime.index) + 1;
-              let snapshot, _ = Machine.start_with_props machine child.props in
-              keyed
-                (walk
-                   ~lift:(lift_child runtime instance)
-                   ~owner:instance ~frozen:true
-                   (child.component.view child.props snapshot)
-                   []
-                )
+              match runtime.behaviour with
+              | Runs _ ->
+                  let snapshot, _ =
+                    Machine.start_with_props machine child.props
+                  in
+                  keyed
+                    (walk
+                       ~lift:(lift_child runtime instance)
+                       ~owner:instance ~frozen:true
+                       (child.component.view child.props snapshot)
+                       []
+                    )
+              | Assumed _ ->
+                  Node.list []
             ) else
-              let world, final_sent =
-                match existing with
-                | Some entry ->
-                    let world = world_of runtime entry in
-                    if world.props <> child.props then (
-                      let snapshot, actions, how =
-                        Check_model.change_props runtime.recorder machine world
-                          child.props
-                      in
-                      emit_child effects runtime instance actions;
-                      let changed =
-                        List.fold_left
-                          (Check_model.host_action runtime.host)
-                          { world with s = snapshot; props = child.props }
-                          actions
-                      in
-                      if logging effects then
-                        log effects
-                          (child_part runtime instance Check_model.New_props
-                             ~from:(Some world.s) changed how None actions
-                          );
-                      (changed, entry.final_sent)
-                    ) else
-                      (world, entry.final_sent)
-                | None ->
-                    let snapshot, actions =
-                      Machine.start_with_props machine child.props
-                    in
-                    Check_model.started runtime.recorder machine snapshot;
-                    Check_model.see runtime.recorder machine child.props
-                      snapshot;
-                    emit_child effects runtime instance actions;
-                    let started =
-                      List.fold_left
-                        (Check_model.host_action runtime.host)
-                        (Check_model.empty_world child.props snapshot)
-                        actions
-                    in
-                    if logging effects then
-                      log effects
-                        (child_part runtime instance Check_model.Start
-                           ~from:None started Machine.Kept None actions
-                        );
-                    (started, false)
-              in
-              let final_sent =
-                if (not final_sent) && Machine.is_final machine world.s then (
+              let send_final final_sent snapshot =
+                if (not final_sent) && Machine.is_final machine snapshot then (
                   queue effects ~sender:(Some instance)
-                    (List.map lift (child.on_final world.s));
+                    (List.map lift (child.on_final snapshot));
                   true
                 ) else
                   final_sent
               in
-              claimed :=
-                {
-                  instance;
-                  listed = runtime.index;
-                  world = Check_model.intern runtime.worlds world;
-                  final_sent;
-                }
-                :: !claimed;
-              let subtree =
-                walk
-                  ~lift:(lift_child runtime instance)
-                  ~owner:instance ~frozen:false
-                  (child.component.view world.props world.s)
-                  []
+              let claim world final_sent =
+                claimed :=
+                  { instance; listed = runtime.index; world; final_sent }
+                  :: !claimed
+              in
+              let subtree, placed =
+                match runtime.behaviour with
+                | Runs runs ->
+                    let world, final_sent =
+                      match existing with
+                      | Some entry ->
+                          let world = world_of runs entry in
+                          if world.props <> child.props then (
+                            let snapshot, actions, how =
+                              Check_model.change_props runs.recorder machine
+                                world child.props
+                            in
+                            emit_child effects runtime instance actions;
+                            let changed =
+                              List.fold_left
+                                (Check_model.host_action runs.host)
+                                { world with s = snapshot; props = child.props }
+                                actions
+                            in
+                            if logging effects then
+                              log effects
+                                (world_part runtime instance
+                                   Check_model.New_props ~from:(Some world.s)
+                                   changed how None actions
+                                );
+                            (changed, entry.final_sent)
+                          ) else
+                            (world, entry.final_sent)
+                      | None ->
+                          let snapshot, actions =
+                            Machine.start_with_props machine child.props
+                          in
+                          Check_model.started runs.recorder machine snapshot;
+                          Check_model.see runs.recorder machine child.props
+                            snapshot;
+                          emit_child effects runtime instance actions;
+                          let started =
+                            List.fold_left
+                              (Check_model.host_action runs.host)
+                              (Check_model.empty_world child.props snapshot)
+                              actions
+                          in
+                          if logging effects then
+                            log effects
+                              (world_part runtime instance Check_model.Start
+                                 ~from:None started Machine.Kept None actions
+                              );
+                          (started, false)
+                    in
+                    claim
+                      (Check_model.intern runs.worlds world)
+                      (send_final final_sent world.s);
+                    let subtree =
+                      walk
+                        ~lift:(lift_child runtime instance)
+                        ~owner:instance ~frozen:false
+                        (child.component.view world.props world.s)
+                        []
+                    in
+                    (subtree, keyed subtree)
+                | Assumed contracted ->
+                    let contract = contracted.contract in
+                    let point, final_sent, entered =
+                      match existing with
+                      | Some entry ->
+                          let point = point_of contracted entry in
+                          if
+                            Check_contract.props_of contract point
+                            <> child.props
+                          then
+                            let next, change =
+                              Check_contract.new_props contract point
+                                child.props
+                            in
+                            ( next,
+                              entry.final_sent,
+                              Option.map
+                                (fun (change : (_, _) Check_contract.change) ->
+                                  emit_child effects runtime instance
+                                    change.navigation;
+                                  if logging effects then
+                                    log effects
+                                      (contract_part runtime contract instance
+                                         Check_model.New_props
+                                         ~from:(Some point) ~next:change.next
+                                         change.target change.how None
+                                         change.navigation
+                                      );
+                                  change.target
+                                )
+                                change
+                            )
+                          else
+                            (point, entry.final_sent, None)
+                      | None -> (
+                          match Check_contract.start contract child.props with
+                          | Some start ->
+                              emit_child effects runtime instance
+                                start.navigation;
+                              if logging effects then
+                                log effects
+                                  (contract_part runtime contract instance
+                                     Check_model.Start ~from:None
+                                     ~next:start.state start.snapshot
+                                     Machine.Kept None start.navigation
+                                  );
+                              ( Check_contract.At start.state,
+                                false,
+                                Some start.snapshot
+                              )
+                          | None ->
+                              ( Check_contract.stuck_at_start contract
+                                  child.props,
+                                false,
+                                None
+                              )
+                        )
+                    in
+                    claim
+                      (Check_model.intern contracted.points point)
+                      ( match entered with
+                      | Some snapshot ->
+                          send_final final_sent snapshot
+                      | None ->
+                          final_sent
+                      );
+                    let subtree = Node.list [] in
+                    (subtree, subtree)
               in
               finish instance;
               bindings :=
@@ -746,7 +938,7 @@ let joint (type n s ev e)
                     }
                 )
                 :: !bindings;
-              keyed subtree
+              placed
       in
       let own_view = model.view node.root in
       let view =
@@ -766,7 +958,7 @@ let joint (type n s ev e)
                     (fun (entry : running) -> entry.listed = runtime.index)
                     claimed
                  )
-               < runtime.options.max_instances
+               < runtime.max_instances
           )
           runtimes
       in
@@ -828,64 +1020,99 @@ let joint (type n s ev e)
         match typed_event binding.runtime child_event with
         | None ->
             (node, Machine.Unhandled)
-        | Some event ->
+        | Some event -> (
             let runtime = binding.runtime in
-            let from = (world_of runtime entry).s in
-            let world = Check_model.consume (world_of runtime entry) via in
-            let snapshot, actions, how =
-              Check_model.send ?finished:(Check_model.finished via) ~label
-                runtime.recorder runtime.machine world event
+            let stepped =
+              match (runtime.behaviour, via) with
+              | Runs runs, _ ->
+                  let from = (world_of runs entry).s in
+                  let world = Check_model.consume (world_of runs entry) via in
+                  let snapshot, actions, how =
+                    Check_model.send ?finished:(Check_model.finished via) ~label
+                      runs.recorder runtime.machine world event
+                  in
+                  let world =
+                    List.fold_left
+                      (Check_model.host_action runs.host)
+                      { world with s = snapshot }
+                      actions
+                  in
+                  emit_child effects runtime instance actions;
+                  if logging effects then
+                    log effects
+                      (world_part runtime instance kind ~from:(Some from) world
+                         how (Some event) actions
+                      );
+                  Some (Check_model.intern runs.worlds world, snapshot, how)
+              | Assumed contracted, Check_model.By_contract index -> (
+                  let contract = contracted.contract in
+                  let step = contract.steps.(index) in
+                  let point = point_of contracted entry in
+                  match point with
+                  | Check_contract.At source when source = step.source ->
+                      emit_child effects runtime instance step.navigation;
+                      if logging effects then
+                        log effects
+                          (contract_part runtime contract instance kind
+                             ~from:(Some point) ~next:step.next step.target
+                             step.how (Some event) step.navigation
+                          );
+                      Some
+                        ( Check_model.intern contracted.points
+                            (Check_contract.At step.next),
+                          step.target,
+                          step.how
+                        )
+                  | Check_contract.At _ | Check_contract.Stuck _ ->
+                      None
+                )
+              | ( Assumed _,
+                  ( Check_model.By_view
+                  | Check_model.By_typing
+                  | Check_model.By_input
+                  | Check_model.By_timer _
+                  | Check_model.By_answer _
+                  | Check_model.By_feed _
+                  | Check_model.By_result _ ) ) ->
+                  None
             in
-            let world =
-              List.fold_left
-                (Check_model.host_action runtime.host)
-                { world with s = snapshot }
-                actions
-            in
-            emit_child effects runtime instance actions;
-            if logging effects then
-              log effects
-                (child_part runtime instance kind ~from:(Some from) world how
-                   (Some event) actions
-                );
-            let final_sent =
-              match how with
-              | Machine.Unhandled ->
-                  entry.final_sent
-              | Machine.Kept | Machine.Entered ->
-                  queue effects ~sender:(Some instance)
-                    (binding.output event snapshot);
-                  if
-                    (not entry.final_sent)
-                    && Machine.is_final runtime.machine snapshot
-                  then (
-                    queue effects ~sender:(Some instance)
-                      (binding.on_final snapshot);
-                    true
-                  ) else
-                    entry.final_sent
-            in
-            let entry =
-              {
-                entry with
-                world = Check_model.intern runtime.worlds world;
-                final_sent;
-              }
-            in
-            ( {
-                node with
-                running =
-                  List.map
-                    (fun (other : running) ->
-                      if other.instance = instance then
-                        entry
-                      else
-                        other
-                    )
-                    node.running;
-              },
-              how
-            )
+            match stepped with
+            | None ->
+                (node, Machine.Unhandled)
+            | Some (world, snapshot, how) ->
+                let final_sent =
+                  match how with
+                  | Machine.Unhandled ->
+                      entry.final_sent
+                  | Machine.Kept | Machine.Entered ->
+                      queue effects ~sender:(Some instance)
+                        (binding.output event snapshot);
+                      if
+                        (not entry.final_sent)
+                        && Machine.is_final runtime.machine snapshot
+                      then (
+                        queue effects ~sender:(Some instance)
+                          (binding.on_final snapshot);
+                        true
+                      ) else
+                        entry.final_sent
+                in
+                let entry = { entry with world; final_sent } in
+                ( {
+                    node with
+                    running =
+                      List.map
+                        (fun (other : running) ->
+                          if other.instance = instance then
+                            entry
+                          else
+                            other
+                        )
+                        node.running;
+                  },
+                  how
+                )
+          )
       )
     | _ ->
         (node, Machine.Unhandled)
@@ -921,17 +1148,22 @@ let joint (type n s ev e)
       (fun found (entry : running) ->
         match List.assoc_opt entry.instance bindings with
         | Some (Binding { runtime; _ }) -> (
-            let world = world_of runtime entry in
-            match
-              Check_model.newest_block
-                (Machine.held_with_props runtime.machine world.props world.s)
-            with
-            | Some on_attempt ->
-                Some
-                  (fun navigation ->
-                    lift_child runtime entry.instance (on_attempt navigation)
-                  )
-            | None ->
+            match runtime.behaviour with
+            | Runs runs -> (
+                let world = world_of runs entry in
+                match
+                  Check_model.newest_block
+                    (Machine.held_with_props runtime.machine world.props world.s)
+                with
+                | Some on_attempt ->
+                    Some
+                      (fun navigation ->
+                        lift_child runtime entry.instance (on_attempt navigation)
+                      )
+                | None ->
+                    found
+              )
+            | Assumed _ ->
                 found
           )
         | None ->
@@ -1079,17 +1311,21 @@ let joint (type n s ev e)
       (Check_rules.handlers ~keys view)
     @ List.concat_map
         (fun (Runtime runtime) ->
-          let machine = Machine.id runtime.machine in
-          List.filter_map
-            (fun event ->
-              match out_of event with
-              | Some (Child_event { instance; machine = owner; _ })
-                when owner = machine && running instance ->
-                  Some { Check_model.event; via = Check_model.By_typing }
-              | Some _ | None ->
-                  None
-            )
-            (Check_rules.typed ~texts:runtime.options.texts view)
+          match runtime.behaviour with
+          | Runs runs ->
+              let machine = Machine.id runtime.machine in
+              List.filter_map
+                (fun event ->
+                  match out_of event with
+                  | Some (Child_event { instance; machine = owner; _ })
+                    when owner = machine && running instance ->
+                      Some { Check_model.event; via = Check_model.By_typing }
+                  | Some _ | None ->
+                      None
+                )
+                (Check_rules.typed ~texts:runs.options.texts view)
+          | Assumed _ ->
+              []
         )
         (Array.to_list runtimes)
     @ List.concat_map
@@ -1097,24 +1333,64 @@ let joint (type n s ev e)
           match List.assoc_opt entry.instance resolution.bindings with
           | None ->
               []
-          | Some (Binding { runtime; _ }) ->
-              let world = world_of runtime entry in
+          | Some (Binding { runtime; _ }) -> (
               let lift = lift_child runtime entry.instance in
-              List.map
-                (fun event ->
-                  { Check_model.event = lift event; via = Check_model.By_input }
+              match runtime.behaviour with
+              | Runs runs ->
+                  let world = world_of runs entry in
+                  List.map
+                    (fun event ->
+                      {
+                        Check_model.event = lift event;
+                        via = Check_model.By_input;
+                      }
+                    )
+                    (Check_model.source_events
+                       (Machine.held_with_props runtime.machine world.props
+                          world.s
+                       )
+                    @ runs.options.inputs world.s
+                    )
+                  @ List.map
+                      (fun (move : _ Check_model.move) ->
+                        { move with event = lift move.event }
+                      )
+                      (Check_model.resource_moves runs.host world)
+              | Assumed contracted -> (
+                  match point_of contracted entry with
+                  | Check_contract.At index ->
+                      List.map
+                        (fun step ->
+                          {
+                            Check_model.event =
+                              lift contracted.contract.steps.(step).event;
+                            via = Check_model.By_contract step;
+                          }
+                        )
+                        contracted.contract.states.(index).steps
+                  | Check_contract.Stuck _ ->
+                      []
                 )
-                (Check_model.source_events
-                   (Machine.held_with_props runtime.machine world.props world.s)
-                @ runtime.options.inputs world.s
-                )
-              @ List.map
-                  (fun (move : _ Check_model.move) ->
-                    { move with event = lift move.event }
-                  )
-                  (Check_model.resource_moves runtime.host world)
+            )
         )
         node.running
+  in
+  let contract_links (node : n joint) =
+    List.concat_map
+      (fun (entry : running) ->
+        let (Runtime runtime) = runtimes.(entry.listed) in
+        match runtime.behaviour with
+        | Runs _ ->
+            []
+        | Assumed contracted -> (
+            match point_of contracted entry with
+            | Check_contract.At index ->
+                contracted.contract.states.(index).links
+            | Check_contract.Stuck _ ->
+                []
+          )
+      )
+      node.running
   in
   let enabled node view =
     let resolution = resolved node in
@@ -1127,7 +1403,7 @@ let joint (type n s ev e)
               (fun href ->
                 { Check_model.event = link href; via = Check_model.By_view }
               )
-              (Check_rules.reachable_links view)
+              (Check_rules.reachable_links view @ contract_links node)
         | None ->
             []
         )
@@ -1145,18 +1421,24 @@ let joint (type n s ev e)
   in
   let cause node view (move : ev Check_model.move) =
     match out_of move.event with
-    | Some (Child_event { instance; _ } as child_event) -> (
+    | Some (Child_event { instance; machine; _ } as child_event) -> (
         match move.via with
         | Check_model.By_view | Check_model.By_typing ->
             Check_model.view_cause ~keys ~texts:all_texts view move.event
-        | via -> (
+        | Check_model.By_contract _ ->
+            Check_model.Contract machine
+        | ( Check_model.By_input
+          | Check_model.By_timer _
+          | Check_model.By_answer _
+          | Check_model.By_feed _
+          | Check_model.By_result _ ) as via -> (
             match binding_of node instance with
             | Some (entry, Binding { runtime; _ }) -> (
-                match typed_event runtime child_event with
-                | Some event ->
+                match (runtime.behaviour, typed_event runtime child_event) with
+                | Runs runs, Some event ->
                     Check_model.resource_cause runtime.machine
-                      (world_of runtime entry) via event
-                | None ->
+                      (world_of runs entry) via event
+                | Runs _, None | Assumed _, _ ->
                     Check_model.Input
               )
             | None ->
@@ -1175,11 +1457,16 @@ let joint (type n s ev e)
     match out_of move.event with
     | Some (Child_event { instance; _ } as child_event) -> (
         match binding_of node instance with
-        | Some (entry, Binding { runtime; _ }) ->
-            Option.bind (typed_event runtime child_event) (fun event ->
-                Check_model.answer_json runtime.host (world_of runtime entry)
-                  move.via event
-            )
+        | Some (entry, Binding { runtime; _ }) -> (
+            match runtime.behaviour with
+            | Runs runs ->
+                Option.bind (typed_event runtime child_event) (fun event ->
+                    Check_model.answer_json runs.host (world_of runs entry)
+                      move.via event
+                )
+            | Assumed _ ->
+                None
+          )
         | None ->
             None
       )
@@ -1254,7 +1541,14 @@ let joint (type n s ev e)
               {
                 Check_model.instance = entry.instance;
                 machine = Machine.id runtime.machine;
-                state = Machine.name runtime.machine (world_of runtime entry).s;
+                state =
+                  ( match runtime.behaviour with
+                  | Runs runs ->
+                      Machine.name runtime.machine (world_of runs entry).s
+                  | Assumed contracted ->
+                      Check_contract.name_of contracted.contract
+                        (point_of contracted entry)
+                  );
               }
         | None ->
             None
@@ -1325,27 +1619,40 @@ let joint (type n s ev e)
         match List.assoc_opt entry.instance resolution.bindings with
         | None ->
             []
-        | Some (Binding { runtime; subtree; _ }) ->
-            let world = world_of runtime entry in
-            let state = Machine.name runtime.machine world.s in
-            let mine event =
-              match out_of event with
-              | Some (Child_event { instance; _ } as child_event)
-                when instance = entry.instance ->
-                  typed_event runtime child_event
-              | Some _ | None ->
-                  None
-            in
-            List.map
-              (in_child ~instance:entry.instance
-                 ~machine:(Machine.id runtime.machine)
-                 ~state
+        | Some (Binding { runtime; subtree; _ }) -> (
+            let machine = Machine.id runtime.machine in
+            match runtime.behaviour with
+            | Runs runs ->
+                let world = world_of runs entry in
+                let state = Machine.name runtime.machine world.s in
+                let mine event =
+                  match out_of event with
+                  | Some (Child_event { instance; _ } as child_event)
+                    when instance = entry.instance ->
+                      typed_event runtime child_event
+                  | Some _ | None ->
+                      None
+                in
+                List.map
+                  (in_child ~instance:entry.instance ~machine ~state)
+                  (Check_model.owner_rules runtime.machine world
+                  @ runs.options.check ~snapshot:world.s
+                      ~view:(restrict mine subtree)
+                      ~event:(Option.bind event mine) ~name:state
+                  )
+            | Assumed contracted -> (
+                match point_of contracted entry with
+                | Check_contract.At _ ->
+                    []
+                | Check_contract.Stuck { name; reason; _ } ->
+                    [
+                      in_child ~instance:entry.instance ~machine ~state:name
+                        (Check_rules.finding "contract-props"
+                           ~values:[ ("machine", machine); ("reason", reason) ]
+                        );
+                    ]
               )
-              (Check_model.owner_rules runtime.machine world
-              @ runtime.options.check ~snapshot:world.s
-                  ~view:(restrict mine subtree) ~event:(Option.bind event mine)
-                  ~name:state
-              )
+          )
       )
       node.running
   in
@@ -1370,7 +1677,7 @@ let joint (type n s ev e)
     | None ->
         model.event_name event
   in
-  let started (Runtime runtime) = runtime.recorder.first <> None in
+  let started runs = runs.recorder.first <> None in
   {
     Check_model.machine = model.machine;
     initial = model.initial;
@@ -1394,10 +1701,14 @@ let joint (type n s ev e)
           List.concat_map
             (fun (entry : running) ->
               let (Runtime runtime) = runtimes.(entry.listed) in
-              let world = world_of runtime entry in
-              List.map
-                (Action.map_held (lift_child runtime entry.instance))
-                (Machine.held_with_props runtime.machine world.props world.s)
+              match runtime.behaviour with
+              | Runs runs ->
+                  let world = world_of runs entry in
+                  List.map
+                    (Action.map_held (lift_child runtime entry.instance))
+                    (Machine.held_with_props runtime.machine world.props world.s)
+              | Assumed _ ->
+                  []
             )
             node.running
         in
@@ -1416,12 +1727,13 @@ let joint (type n s ev e)
     specs =
       (fun () ->
         model.specs ()
-        @ List.filter_map
-            (fun (Runtime runtime as packed) ->
-              if started packed then
-                Some (Check_model.spec_of runtime.recorder runtime.machine)
-              else
-                None
+        @ List.concat_map
+            (fun (Runtime runtime) ->
+              match runtime.behaviour with
+              | Runs runs when started runs ->
+                  [ Check_model.spec_of runs.recorder runtime.machine ]
+              | Runs _ | Assumed _ ->
+                  []
             )
             (Array.to_list runtimes)
       );
@@ -1429,13 +1741,14 @@ let joint (type n s ev e)
       (fun () ->
         model.unreached ()
         @ List.concat_map
-            (fun (Runtime runtime as packed) ->
-              if started packed then
-                List.map
-                  (fun state -> Machine.id runtime.machine ^ ": " ^ state)
-                  (Check_model.unreached_of runtime.recorder runtime.machine)
-              else
-                []
+            (fun (Runtime runtime) ->
+              match runtime.behaviour with
+              | Runs runs when started runs ->
+                  List.map
+                    (fun state -> Machine.id runtime.machine ^ ": " ^ state)
+                    (Check_model.unreached_of runs.recorder runtime.machine)
+              | Runs _ | Assumed _ ->
+                  []
             )
             (Array.to_list runtimes)
       );
@@ -1443,11 +1756,12 @@ let joint (type n s ev e)
       (fun () ->
         model.unlisted ()
         @ List.concat_map
-            (fun (Runtime runtime as packed) ->
-              if started packed then
-                Check_model.unlisted_of runtime.machine
-              else
-                []
+            (fun (Runtime runtime) ->
+              match runtime.behaviour with
+              | Runs runs when started runs ->
+                  Check_model.unlisted_of runtime.machine
+              | Runs _ | Assumed _ ->
+                  []
             )
             (Array.to_list runtimes)
       );
@@ -1471,29 +1785,63 @@ let joint (type n s ev e)
             List.for_all
               (fun (entry : running) ->
                 let (Runtime runtime) = runtimes.(entry.listed) in
-                runtime.options.within (world_of runtime entry).s
+                match runtime.behaviour with
+                | Runs runs ->
+                    runs.options.within (world_of runs entry).s
+                | Assumed _ ->
+                    true
               )
               node.running
           );
         not_run =
           (fun () ->
-            List.filter_map
+            List.concat_map
               (fun (Runtime runtime) ->
-                if runtime.drawn > runtime.options.max_instances then
-                  Some
-                    (Printf.sprintf
-                       "component %s (up to %d instances were shown at once, \
-                        and only the first %d ran, as ~max_instances:%d of its \
-                        Check.child says; the others showed their start view \
-                        and took no step. Raise ~max_instances to %d to run \
-                        them all; the ~within of the parent bounds its own \
-                        state, not how many children run)"
-                       (Machine.id runtime.machine)
-                       runtime.drawn runtime.options.max_instances
-                       runtime.options.max_instances runtime.drawn
-                    )
-                else
-                  None
+                let machine = Machine.id runtime.machine in
+                match runtime.behaviour with
+                | Runs _ ->
+                    if runtime.drawn > runtime.max_instances then
+                      [
+                        Printf.sprintf
+                          "component %s (up to %d instances were shown at \
+                           once, and only the first %d ran, as \
+                           ~max_instances:%d of its Check.child says; the \
+                           others showed their start view and took no step. \
+                           Raise ~max_instances to %d to run them all; the \
+                           ~within of the parent bounds its own state, not how \
+                           many children run)"
+                          machine runtime.drawn runtime.max_instances
+                          runtime.max_instances runtime.drawn;
+                      ]
+                    else
+                      []
+                | Assumed { contract; _ } ->
+                    if runtime.drawn = 0 then
+                      []
+                    else
+                      Printf.sprintf
+                        "contract %s (from the check %s: its view, properties \
+                         and rules are checked there, not here)"
+                        machine contract.check
+                      :: List.map
+                           (fun entry ->
+                             Printf.sprintf "contract %s: %s" machine entry
+                           )
+                           contract.not_explored
+                      @
+                      if runtime.drawn > runtime.max_instances then
+                        [
+                          Printf.sprintf
+                            "contract %s (up to %d instances were shown at \
+                             once, and only the first %d took steps, as \
+                             ~max_instances:%d of its Check.contract says; the \
+                             others showed nothing and took no step. Raise \
+                             ~max_instances to %d to run them all)"
+                            machine runtime.drawn runtime.max_instances
+                            runtime.max_instances runtime.drawn;
+                        ]
+                      else
+                        []
               )
               (Array.to_list runtimes)
           );
@@ -1503,7 +1851,11 @@ let joint (type n s ev e)
             :: List.map
                  (fun (Runtime runtime) ->
                    ( Machine.id runtime.machine,
-                     Dynarray.length runtime.worlds.values
+                     match runtime.behaviour with
+                     | Runs runs ->
+                         Dynarray.length runs.worlds.values
+                     | Assumed contracted ->
+                         Dynarray.length contracted.points.values
                    )
                  )
                  (Array.to_list runtimes)
@@ -1512,4 +1864,10 @@ let joint (type n s ev e)
         attempt = (fun _ _ -> None);
         attempt_action = (fun _ _ -> None);
       };
+    contract =
+      (fun ~within:_ ~check:_ ~not_explored:_ ->
+        Check_contract.Refused
+          "its check runs children, and a contract does not keep their \
+           navigation, blocks and steps"
+      );
   }

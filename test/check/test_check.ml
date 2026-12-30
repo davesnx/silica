@@ -2968,6 +2968,26 @@ let test_every_rule () =
                (app_root ~extra:[ raw_link "/items?sort=name" ] ())
             )
       );
+      ( "contract-props",
+        fun () ->
+          let child =
+            Check.run (Check.component ~props:[ 3 ] props_child_component)
+          in
+          finding "contract-props"
+            (Check.component
+               ~children:[ Check.contract child props_child_component ]
+               (component
+                  (fun _ ->
+                    Node.list
+                      [
+                        btn "+" Inc;
+                        Node.component_with_props ~props:5 props_child_component;
+                      ]
+                  )
+                  ~inc:(fun n -> Some (n, []))
+               )
+            )
+      );
       ( "state-limit",
         fun () ->
           text_finding "state-limit"

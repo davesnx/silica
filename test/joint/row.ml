@@ -8,8 +8,8 @@ type props = { key : int; label : int }
 type state = { clicks : int; seen : int }
 type event = Bump
 
-let machine =
-  Machine.make_with_props ~id:"row" ~init:{ clicks = 0; seen = -1 }
+let make id =
+  Machine.make_with_props ~id ~init:{ clicks = 0; seen = -1 }
     ~name:(fun state ->
       if state.clicks >= 2 then
         "done"
@@ -21,6 +21,8 @@ let machine =
     ~final:(fun state -> state.clicks >= 2)
     ~on_props:(fun _ props state -> Go { state with seen = props.label })
     (fun _ state Bump -> Go { state with clicks = state.clicks + 1 })
+
+let machine = make "row"
 
 let view props state =
   let key = string_of_int props.key in

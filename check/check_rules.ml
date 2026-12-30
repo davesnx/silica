@@ -239,6 +239,16 @@ let rules =
       applies_to = "machine";
     };
     {
+      id = "contract-props";
+      message =
+        "In its state {state}, the contract of {machine} does not cover the \
+         props: {reason}.";
+      hint =
+        "Give these props to ~props of the check of {machine}, so that its \
+         contract covers them, or run {machine} with Check.child.";
+      applies_to = "state";
+    };
+    {
       id = "live-uses-client-resource";
       message =
         "In state {state}, the Live component runs the client-only held \

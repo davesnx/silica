@@ -93,7 +93,14 @@ let test_edit () =
          && label.event = "attempt"
        )
        (List.hd report.specs).edges
-    )
+    );
+  Alcotest.check_raises "a page that holds a block gives no contract"
+    (Check.Invalid_check
+       "the check edit gives no contract of edit: its state dirty holds a \
+        block (Host.block), which its check tries only with sample \
+        navigations, not with the navigations of the parent"
+    ) (fun () -> ignore (Check.contract report Example_edit.component)
+  )
 
 let test_not_found () =
   let props =

@@ -320,6 +320,65 @@ The state space of a joint check is the product of the parent and its running ch
 
 The properties of the check, `always` and the temporal ones, see the whole page with only the handlers and actions of the root machine. On a step of a child, `Check.event` and `Check.transition` see the events that the outputs of the child gave the root machine in that step, such as the `Delete Confirm_delete` that `on_content` of a dialog gives its page; a step whose outputs give the root no event has no event for them. A finding of a view rule, such as `field-label`, on an element that a child renders names the child, its instance and its state: `In the child profile-dialog at instance settings/1.2.2:profile-dialog: In state open, ...`. A child takes only `always` properties with conditions on the state and the view, which see the view of the child. A property of a child that reads the step, and a temporal property on a child, raise `Check.Invalid_check`: put it on the parent, or on the check of the child alone.
 
+### Contracts
+
+A contract takes a child out of the product. Check the child alone once. Its report holds a contract: for each props and each state name, the steps that the check took from a snapshot of that state, with the snapshot after each step, the props changes, the links, the navigation, and which states are final. Give it to the parent with `Check.contract`, in place of `Check.child`:
+
+```ocaml
+# let report =
+    let stepper =
+      Check.run
+        (Check.component ~props:[ "Adults"; "Children" ]
+           ~within:(fun (Doc_stepper.Count count) -> count <= 2)
+           Doc_stepper.component)
+    in
+    Check.run
+      (Check.component
+         ~children:[ Check.contract stepper Doc_stepper.component ]
+         ~properties:
+           [
+             Check.always ~name:"at most four guests"
+               (Check.state (fun (Doc_party.Party party) ->
+                    party.adults + party.children <= 4));
+           ]
+         Doc_party.component)
+  in
+  (Check.passed report, report.id, report.machines);;
+- : bool * string * (string * int) list =
+(true, "party+stepper~contract", [("party", 9); ("stepper", 2)])
+```
+
+An instance of the child is at a pair of props and state name. It can take every step that the check of the child took from any snapshot of that pair, with the cause `the contract of stepper`. Each step sends `output` with its snapshot after, and `on_final` the first time the instance is final. The stepper has one state name, so its contract can go from 0 to 2 in one step.
+
+So the contract over-approximates the child. Every violation that the joint check finds on the parent (its state, its own part of the view, its events and actions), the check with the contract finds too. A violation with the contract can be spurious: confirm it with `Check.child`. The parent no longer sees:
+
+- the view of the child, as an instance renders nothing: a property that reads the text of a child, such as the sum of the steppers above, stays on the joint check;
+- the properties, the owner rules and the `raised` findings of the child, and its actions other than navigation: its own check has them;
+- a `dead-end` where the parent and the child both wait: the contract offers more steps than the child.
+
+A contract runs the samples, inputs and texts of the check of the child, not those of the parent. Props that the check of the child did not give in a state stop the instance there, and the joint snapshot has a violation of `contract-props`:
+
+```ocaml
+# let report =
+    let stepper =
+      Check.run
+        (Check.component ~props:[ "Adults" ]
+           ~within:(fun (Doc_stepper.Count count) -> count <= 2)
+           Doc_stepper.component)
+    in
+    Check.run
+      (Check.component
+         ~children:[ Check.contract stepper Doc_stepper.component ]
+         Doc_party.component)
+  in
+  List.map (fun (violation : _ Check.violation) -> violation.message)
+    report.violations;;
+- : string list =
+["In the child stepper at instance party/#children:stepper: In its state count, the contract of stepper does not cover the props: the parent starts it with other props, which the check stepper did not."]
+```
+
+`Check.contract` raises `Check.Invalid_check` when the report has no contract: its check is incomplete or truncated, has a `raised` violation, runs children, is a `Check.live` or `Check.app` check, reaches a state that holds a block, or has a state whose exit navigates in some snapshots and not in others. It also raises when the contract is of another machine, or of the same id made again: the contract is stale. Running the parent raises when it presses keys or delivers `arrivals` that the check of the child did not. In a suite, make the contract in the `dependents` of the child entry: `Check_suite.entry child ~dependents:(fun report -> [ Check_suite.entry (parent report) ])`.
+
 ## Live components
 
 `Check.live` checks a Live component. Its machine runs on the server, so a state with a resource of the page in its `during` list (a focus trap, a key table, a dismiss layer) is a violation of `live-uses-client-resource`, and an action that needs an answer of the page (`Measure`, `Copy`, `Load_script`) is a violation of `live-uses-client-action`.
@@ -586,7 +645,8 @@ step = {
          | { "type": "live", "id", "topic", "text" }
          | { "type": "held", "id", "name", "text" }
          | { "type": "action_result", "action", "text" }
-         | { "type": "child", "instance", "machine", "text" },
+         | { "type": "child", "instance", "machine", "text" }
+         | { "type": "contract", "machine", "text" },
   "moved": [ { "instance": string, "machine": string,
                "from": string, "target": string } ]
                                      the other machines whose state name the

@@ -279,37 +279,49 @@ let joint_actions () =
   ref (fun _ -> invalid_arg "Check: the joint model is not built yet")
 
 let child_names children =
-  List.concat_map (fun (Check_model.Child listed) -> listed.names) children
+  List.concat_map
+    (function
+      | Check_model.Child listed -> listed.names | Check_model.Assumed _ -> []
+      )
+    children
 
 let joint_id root children =
   String.concat "+"
     (root
     :: List.map
-         (fun (Check_model.Child listed) -> Machine.id listed.component.machine)
+         (function
+           | Check_model.Child listed ->
+               Machine.id listed.component.machine
+           | Check_model.Assumed assumed ->
+               Machine.id assumed.component.machine ^ "~contract"
+           )
          children
     )
 
-let listed_ids children =
-  List.map
-    (fun (Check_model.Child listed) -> Machine.id listed.component.machine)
-    children
+let listed_ids children = List.map Check_model.child_machine children
 
 let child_json children (Check_model.Child_event { witness; event; _ }) =
+  let encode_with : type p s e. (p, s, e) Machine.t -> Silica_json.Json.t option
+      =
+   fun machine ->
+    match Type.Id.provably_equal witness (Machine.type_id machine) with
+    | Some Type.Equal -> (
+        match Machine.event_codec machine with
+        | Ok (codec : _ Codec.t) ->
+            Some (codec.encode event)
+        | Error _ ->
+            None
+      )
+    | None ->
+        None
+  in
   List.find_map
-    (fun (Check_model.Child listed) ->
-      match
-        Type.Id.provably_equal witness (Machine.type_id listed.component.machine)
-      with
-      | Some Type.Equal -> (
-          match Machine.event_codec listed.component.machine with
-          | Ok (codec : _ Codec.t) ->
-              Some (codec.encode event)
-          | Error _ ->
-              None
-        )
-      | None ->
-          None
-    )
+    (function
+      | Check_model.Child listed ->
+          encode_with listed.component.machine
+      | Check_model.Assumed assumed ->
+          encode_with assumed.component.machine
+      )
     children
 
 type 's root =
@@ -391,11 +403,16 @@ let component_input_of machine (record : Transition.t) =
 let joint_input_of ~into children own_input_of (record : Transition.t) =
   match
     List.find_opt
-      (fun (Check_model.Child listed) ->
-        Machine.id listed.component.machine = record.machine
-      )
+      (fun child -> Check_model.child_machine child = record.machine)
       children
   with
+  | Some (Check_model.Assumed _) ->
+      Error
+        (Printf.sprintf
+           "transition %d: the machine %s runs by its contract in this check; \
+            replay the trace on the check with Check.child"
+           record.seq record.machine
+        )
   | Some (Check_model.Child listed) -> (
       let machine = listed.component.machine in
       match record.data with
@@ -787,6 +804,7 @@ type cause = Check_model.cause =
   | Action_result of string
   | Props
   | Child of { instance : string; machine : string }
+  | Contract of string
   | Navigation
   | Address of string
 
@@ -849,6 +867,8 @@ type 'ev state_views = {
   more : int;
 }
 
+type contract = Check_contract.contract
+
 type ('s, 'ev) report = {
   id : string;
   machine : string;
@@ -868,6 +888,7 @@ type ('s, 'ev) report = {
   views : 'ev state_views list;
   vacuous : (string * string) list;
   bounds : string;
+  contract : contract;
 }
 
 type rule = Check_rules.rule = {
@@ -1534,6 +1555,19 @@ let run (type s ev) (Check check : (s, ev) t) : (s, ev) report =
       )
       ([], allowed) (model.unreached ())
   in
+  let not_explored =
+    List.sort_uniq String.compare (result.not_explored @ model.tree.not_run ())
+  in
+  let raised =
+    List.exists
+      (fun (violation : _ violation) -> violation.rule = "raised")
+      violations
+    || List.exists
+         (fun ((allowance : allowance), count) ->
+           allowance.rule = "raised" && count > 0
+         )
+         allowed
+  in
   {
     id = Lazy.force check.id;
     machine = model.machine;
@@ -1545,8 +1579,7 @@ let run (type s ev) (Check check : (s, ev) t) : (s, ev) report =
     unreached = List.rev unreached;
     unlisted = model.unlisted ();
     allowed;
-    not_explored =
-      List.sort_uniq String.compare (result.not_explored @ model.tree.not_run ());
+    not_explored;
     children = result.children;
     machines =
       ( match model.tree.counts () with
@@ -1614,7 +1647,67 @@ let run (type s ev) (Check check : (s, ev) t) : (s, ev) report =
       | Plain | With_props ->
           component_bounds
       );
+    contract =
+      ( if not result.complete then
+          Check_contract.Refused "its check stopped at max_states"
+        else if truncated then
+          Check_contract.Refused "its check stopped at max_violations"
+        else if raised then
+          Check_contract.Refused
+            "its check has a raised violation, and the search did not go on \
+             from that snapshot"
+        else
+          model.contract ~within:check.within ~check:(Lazy.force check.id)
+            ~not_explored
+      );
   }
+
+let contract (type p s e) ?(max_instances = 2) report
+    (component : (p, s, e) Component.t) =
+  let machine = Machine.id component.machine in
+  if max_instances < 1 then
+    raise
+      (Invalid_check
+         ("the contract of " ^ machine
+        ^ " has max_instances below 1: give at least 1"
+         )
+      );
+  match report.contract with
+  | Check_contract.Refused reason ->
+      raise
+        (Invalid_check
+           (Printf.sprintf "the check %s gives no contract of %s: %s" report.id
+              machine reason
+           )
+        )
+  | Check_contract.Contract contract -> (
+      let made = Machine.id contract.machine in
+      match
+        Type.Id.provably_equal
+          (Machine.type_id contract.machine)
+          (Machine.type_id component.machine)
+      with
+      | Some Type.Equal ->
+          Check_model.Assumed { component; contract; max_instances }
+      | None ->
+          raise
+            (Invalid_check
+               ( if made = machine then
+                   Printf.sprintf
+                     "the contract from the check %s is of another machine \
+                      with the id %s: the contract is stale; make it again \
+                      from a check of this component"
+                     report.id machine
+                 else
+                   Printf.sprintf
+                     "the contract from the check %s is of the machine %s, not \
+                      %s"
+                     report.id made machine
+               )
+            )
+    )
+
+let pp_contract = Check_contract.pp
 
 let passed report =
   report.violations = [] && report.unreached = [] && report.complete
@@ -3420,6 +3513,11 @@ let script_action (type n s ev e) (model : (n, s, ev, e) Check_model.model)
             )
       | Child { machine; _ } ->
           not_replayable index ("comes from the child " ^ machine)
+      | Contract machine ->
+          not_replayable index
+            ("is a step of the contract of " ^ machine
+           ^ ", not of its code; replay it on the check with Check.child"
+            )
       | Address url ->
           Ok (Check_script.Open_url url)
     )
@@ -3688,28 +3786,49 @@ let root_target (Root root) =
         );
     }
 
-let child_target (Check_model.Child listed) =
-  Target
-    {
-      machine = listed.component.machine;
-      routed = false;
-      view = (fun ~url:_ props state -> listed.component.view props state);
-      findings =
-        (fun ~url:_ ~snapshot ~view ~event ~name ~from:_ ~before:_ ->
-          match listed.check ~snapshot ~view:(Lazy.force view) ~event ~name with
-          | findings ->
-              (findings, [], true)
-          | exception Child_unresolved reason ->
-              ( [],
-                [
-                  ( "the properties of " ^ Machine.id listed.component.machine,
-                    reason
-                  );
-                ],
-                false
-              )
-        );
-    }
+let child_target = function
+  | Check_model.Child listed ->
+      Target
+        {
+          machine = listed.component.machine;
+          routed = false;
+          view = (fun ~url:_ props state -> listed.component.view props state);
+          findings =
+            (fun ~url:_ ~snapshot ~view ~event ~name ~from:_ ~before:_ ->
+              match
+                listed.check ~snapshot ~view:(Lazy.force view) ~event ~name
+              with
+              | findings ->
+                  (findings, [], true)
+              | exception Child_unresolved reason ->
+                  ( [],
+                    [
+                      ( "the properties of "
+                        ^ Machine.id listed.component.machine,
+                        reason
+                      );
+                    ],
+                    false
+                  )
+            );
+        }
+  | Check_model.Assumed assumed ->
+      Target
+        {
+          machine = assumed.component.machine;
+          routed = false;
+          view = (fun ~url:_ props state -> assumed.component.view props state);
+          findings =
+            (fun ~url:_
+              ~snapshot:_
+              ~view:_
+              ~event:_
+              ~name:_
+              ~from:_
+              ~before:_
+            -> ([], [], true)
+            );
+        }
 
 type kept = {
   props : Silica_json.Json.t option;
@@ -3988,9 +4107,7 @@ let conforms (type s ev) (Check check : (s, ev) t) (trace : Trace.t) =
   let targets =
     (root, root_target check.root_of)
     :: List.map
-         (fun (Check_model.Child listed as child) ->
-           (Machine.id listed.component.machine, child_target child)
-         )
+         (fun child -> (Check_model.child_machine child, child_target child))
          check.children
   in
   let instances = Hashtbl.create 16 in

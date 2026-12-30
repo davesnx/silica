@@ -245,6 +245,7 @@ The counts of states and transitions, such as `counter: 16 states, 45 transition
 | `raised` | The update, the view, a handler or a property raised an exception. | Fix the code; keep an expected failure in the state, not in an exception. | Never. |
 | `state-limit` | The search stopped at `max_states`; exit code 2. | Bound the state with `~within`, or raise `~max_states`. | Never; bound the search. |
 | `unchecked-component` | A checked view renders a component that no entry checks. | Add a `Check_suite.entry` for it, or run it as a child with `Check.child`. | Use `Check_suite.elsewhere ~machine ~reason` when another suite checks it. |
+| `contract-props` | A parent gives a child that runs by its contract (`Check.contract`) props that the check of the child did not give in that state, or props that lead to more than one outcome there. The instance takes no step. | Give these props to `~props` of the check of the child, or run the child with `Check.child`. | Never; the parent check would assume what nobody checked. |
 | `golden-drift` | A golden file in `check/spec/` differs from what the checks found. | Read the changed states, edges and view lines. If intended, run `golden check/spec --write`; if not, fix the code. | Never; write the files again. |
 | `focus-target` | A focus or scroll action names a ref that the next view does not render. | Render the element with that ref in the target state, or remove the action. | Never. |
 | `unique-refs` | One ref is on two elements of a view. | Make one `Ref.make` for each element. | Never. |

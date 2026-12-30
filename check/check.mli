@@ -461,6 +461,9 @@ type cause = Check_model.cause =
   | Action_result of string  (** The result of the action with this name. *)
   | Props  (** The parent gave other props. *)
   | Child of { instance : string; machine : string }
+  | Contract of string
+      (** A step of the contract of the machine with this id ({!val-contract}).
+      *)
   | Navigation  (** The back or forward button of the browser. *)
   | Address of string  (** The user opens this URL, from [urls]. *)
 
@@ -556,6 +559,10 @@ type 'ev state_views = {
 val views_per_state : int
 (** The most views of one state that a report keeps. *)
 
+type contract
+(** What a parent check needs from a component, taken from the check of the
+    component alone (see {!val-contract}). *)
+
 type ('s, 'ev) report = {
   id : string;  (** The id of the check ({!val-id}). *)
   machine : string;  (** The id of the root machine. *)
@@ -607,6 +614,10 @@ type ('s, 'ev) report = {
   bounds : string;
       (** How to bound the search of this check, which the hint of [state-limit]
           gives: for {!app}, [max_history] and what it bounds. *)
+  contract : contract;
+      (** The contract of the component, for {!val-contract}. Only a complete
+          {!component} check with no children and no [raised] violation makes
+          one. *)
 }
 
 val run : ('s, 'ev) t -> ('s, 'ev) report
@@ -626,6 +637,51 @@ val pp_report : Format.formatter -> ('s, 'ev) report -> unit
     each violation with its message, hint, numbered steps with their causes,
     state and view, then the unreached states, the machines that give no
     [states], the allowances and what was not explored. *)
+
+(** {1 Contracts} *)
+
+val contract :
+  ?max_instances:int ->
+  ('s, ('p, 'e) input) report ->
+  ('p, 's, 'e) Silica.Component.t ->
+  child
+(** [contract report component]: a child that a parent check runs by the
+    contract in [report] instead of by its machine. Put it in [?children] of
+    {!component} or [?pages] of {!app}, like a {!child}.
+
+    The contract holds, for each props of the check and each state name, the
+    steps the check took from a snapshot of that state: the event, the snapshot
+    after and its navigation. It also holds the props changes, the links of the
+    views, the navigation of the exit, and whether each state is final. An
+    instance of the child is at one pair of props and state name. Each step of
+    that pair is a move of the parent check, with the cause {!Contract}. A step
+    sends [output event snapshot] with its snapshot after, and [on_final] the
+    first time the instance is final.
+
+    The contract over-approximates the child: it offers every step of a state
+    name, whatever the rest of the snapshot is. So every violation of the parent
+    that the joint check finds, a check with the contract finds too, but a
+    violation with the contract can be spurious: confirm it with {!child}. The
+    parent does not see the view of the child (an instance renders nothing), its
+    properties, its owner rules or its actions other than navigation. A joint
+    snapshot where the parent gives props that the check of the child did not
+    give in that state is a violation of the rule [contract-props], and the
+    instance takes no step.
+
+    [max_instances] is as in {!child}. The id of the check names the child
+    ["<id>~contract"]. Raises {!Invalid_check} when [report] has no contract
+    (its check is incomplete, truncated, has a [raised] violation, runs
+    children, is a {!live} or {!app} check, reaches a state that holds a block,
+    or has a state whose exit navigation differs between snapshots), when the
+    contract is of another machine than the machine of [component] (another id,
+    or the same id made again: the contract is stale), and when [max_instances]
+    is below 1. Running the parent raises {!Invalid_check} when it presses keys
+    or delivers arrivals that the check of the child did not. *)
+
+val pp_contract : Format.formatter -> contract -> unit
+(** The contract as text: each start, then each pair of props and state name
+    with its steps, props changes, links and exit navigation, then what the
+    check of the child did not explore. *)
 
 (** {1 Rules} *)
 

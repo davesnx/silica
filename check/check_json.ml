@@ -79,6 +79,8 @@ let cause (cause : Check.cause) =
     | Child { instance; machine } ->
         typed "child"
           [ ("instance", string instance); ("machine", string machine) ]
+    | Contract machine ->
+        typed "contract" [ ("machine", string machine) ]
     | Navigation ->
         typed "navigation" []
     | Address url ->

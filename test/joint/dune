@@ -9,6 +9,11 @@
  (modules test_joint)
  (libraries joint_fixtures silica silica.check silica.memory alcotest))
 
+(test
+ (name test_contract)
+ (modules test_contract)
+ (libraries joint_fixtures silica silica.check alcotest))
+
 (executable
  (name gen_script)
  (modules gen_script)

@@ -98,6 +98,7 @@ type cause =
   | Action_result of string
   | Props
   | Child of { instance : string; machine : string }
+  | Contract of string
   | Navigation
   | Address of string
 
@@ -121,13 +122,14 @@ type via =
   | By_answer of string
   | By_feed of string * sub
   | By_result of int
+  | By_contract of int
 
 type 'ev move = { event : 'ev; via : via }
 
 let ignorable = function
   | By_input | By_typing | By_result _ ->
       true
-  | By_view | By_timer _ | By_answer _ | By_feed _ ->
+  | By_view | By_timer _ | By_answer _ | By_feed _ | By_contract _ ->
       false
 
 type 'e feed = {
@@ -445,11 +447,11 @@ let answer_json host world via event =
           feed_entry (snd (Dynarray.get host.feed_table.values index)) sub
         )
         (List.assoc_opt id world.feeds)
-  | By_view | By_typing | By_input | By_timer _ | By_result _ ->
+  | By_view | By_typing | By_input | By_timer _ | By_result _ | By_contract _ ->
       None
 
 let consume world = function
-  | By_view | By_typing | By_input ->
+  | By_view | By_typing | By_input | By_contract _ ->
       world
   | By_timer id ->
       { world with timers = List.remove_assoc id world.timers }
@@ -466,7 +468,7 @@ let consume world = function
 let finished = function
   | By_timer id | By_answer id ->
       Some id
-  | By_view | By_typing | By_input | By_feed _ | By_result _ ->
+  | By_view | By_typing | By_input | By_feed _ | By_result _ | By_contract _ ->
       None
 
 let source_events (sources : _ Action.held list) =
@@ -578,7 +580,7 @@ let resource_cause machine world via event =
       in
       match find held ids with Some cause -> cause | None -> Input
     )
-  | By_view | By_typing ->
+  | By_view | By_typing | By_contract _ ->
       Input
 
 type recorder = {
@@ -805,6 +807,11 @@ type ('n, 's, 'ev, 'e) model = {
   answer : 'n -> 'ev move -> Silica_json.Json.t option;
   props_json : 'n -> Silica_json.Json.t option;
   tree : ('n, 'ev, 'e) tree;
+  contract :
+    within:('s -> bool) ->
+    check:string ->
+    not_explored:string list ->
+    Check_contract.contract;
 }
 
 type ('p, 'e) input = Event of 'e | Props of 'p | In_child of child_event
@@ -825,7 +832,21 @@ type ('p, 's, 'e) listed = {
     Check_rules.finding list;
 }
 
-type child = Child : ('p, 's, 'e) listed -> child
+type ('p, 's, 'e) assumed = {
+  component : ('p, 's, 'e) Component.t;
+  contract : ('p, 's, 'e) Check_contract.t;
+  max_instances : int;
+}
+
+type child =
+  | Child : ('p, 's, 'e) listed -> child
+  | Assumed : ('p, 's, 'e) assumed -> child
+
+let child_machine = function
+  | Child listed ->
+      Machine.id listed.component.machine
+  | Assumed assumed ->
+      Machine.id assumed.component.machine
 
 let not_in_child () =
   invalid_arg "Check_model: a flat model got the event of a child instance"
@@ -921,6 +942,8 @@ let describe_cause = function
       "new props"
   | Child { instance; machine } ->
       Printf.sprintf "the child %s (instance %s)" machine instance
+  | Contract machine ->
+      Printf.sprintf "the contract of %s" machine
   | Navigation ->
       "the browser history"
   | Address url ->
@@ -957,6 +980,8 @@ let transition_cause ~answer ~url : cause -> Transition.cause = function
       Props
   | Child { instance; _ } ->
       Child { instance }
+  | Contract _ ->
+      Message
   | Navigation ->
       Url (Option.value url ~default:"")
   | Address url ->
@@ -986,6 +1011,7 @@ let component_model ~client_only ~keys ~texts ~inputs ~props ~samples ~arrivals
   let all_props = start_props machine props in
   let host = host ~samples ~arrivals in
   let recorder = recorder () in
+  let contract = Check_contract.recorder ~keys ~arrivals machine in
   let exec world actions = List.fold_left (host_action host) world actions in
   let start () =
     List.map
@@ -993,6 +1019,7 @@ let component_model ~client_only ~keys ~texts ~inputs ~props ~samples ~arrivals
         let s, actions = Machine.start_with_props machine props in
         started recorder machine s;
         see recorder machine props s;
+        Check_contract.started contract props s actions;
         (exec (empty_world props s) actions, actions)
       )
       all_props
@@ -1008,6 +1035,8 @@ let component_model ~client_only ~keys ~texts ~inputs ~props ~samples ~arrivals
         view
   in
   let enabled world view =
+    let held = Machine.held_with_props machine world.props world.s in
+    Check_contract.explored contract world.props world.s ~held view;
     Check_rules.dedup
       (List.map
          (fun event -> { event = (Event event : (_, _) input); via = By_view })
@@ -1019,9 +1048,7 @@ let component_model ~client_only ~keys ~texts ~inputs ~props ~samples ~arrivals
           (Check_rules.typed ~texts view)
       @ List.map
           (fun event -> { event = (Event event : (_, _) input); via = By_input })
-          (source_events (Machine.held_with_props machine world.props world.s)
-          @ inputs world.s
-          )
+          (source_events held @ inputs world.s)
       @ List.filter_map
           (fun props ->
             if props = world.props then
@@ -1066,9 +1093,18 @@ let component_model ~client_only ~keys ~texts ~inputs ~props ~samples ~arrivals
         let s, actions, how =
           send ?finished:(finished move.via) ~label recorder machine world event
         in
+        ( match how with
+        | Machine.Unhandled ->
+            ()
+        | Machine.Kept | Machine.Entered ->
+            Check_contract.stepped contract ~props:world.props ~from:world.s
+              event s actions how
+        );
         (exec { world with s } actions, actions, how)
     | Props props ->
         let s, actions, how = change_props recorder machine world props in
+        Check_contract.changed contract ~props:world.props ~from:world.s props s
+          actions how;
         (exec { world with s; props } actions, actions, how)
     | In_child _ ->
         not_in_child ()
@@ -1142,6 +1178,14 @@ let component_model ~client_only ~keys ~texts ~inputs ~props ~samples ~arrivals
           )
       );
     tree = flat ();
+    contract =
+      (fun ~within ~check ~not_explored ->
+        if client_only then
+          Check_contract.Refused
+            "a Live component runs on the server, not as a child component"
+        else
+          Check_contract.finish contract ~within ~check ~not_explored
+      );
   }
 
 type 's app_state = { router : 's; history : Url.t list; index : int }
@@ -1569,4 +1613,8 @@ let app_model ~keys ~texts ~urls ~max_history ~inputs ~samples ~arrivals ~routes
         attempt;
         attempt_action;
       };
+    contract =
+      (fun ~within:_ ~check:_ ~not_explored:_ ->
+        Check_contract.Refused "a routed app is not a child component"
+      );
   }
