@@ -194,17 +194,24 @@ let views_text (report : (_, _) Check.report) =
        report.views
     )
 
-let golden_files (Ran { report; _ }) =
+let golden_files (Ran { check; report }) =
+  let id = Check.id check in
+  let prefix =
+    if id = report.machine then
+      ""
+    else
+      id ^ "."
+  in
   List.concat_map
     (fun (spec : Silica.Spec.t) ->
       [
-        (spec.id ^ ".spec.txt", Silica.Spec.to_text spec);
-        (spec.id ^ ".qnt", Silica.Spec.to_quint spec);
-        (spec.id ^ ".dot", Silica.Spec.to_dot spec);
+        (prefix ^ spec.id ^ ".spec.txt", Silica.Spec.to_text spec);
+        (prefix ^ spec.id ^ ".qnt", Silica.Spec.to_quint spec);
+        (prefix ^ spec.id ^ ".dot", Silica.Spec.to_dot spec);
       ]
     )
     report.specs
-  @ [ (report.machine ^ ".views.txt", views_text report) ]
+  @ [ (id ^ ".views.txt", views_text report) ]
 
 let suffixes = [ ".spec.txt"; ".views.txt"; ".qnt"; ".dot" ]
 
