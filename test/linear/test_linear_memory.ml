@@ -104,6 +104,14 @@ let test_create_in_flight_survives () =
     "the create button that sent the call gets its answer and gives focus back"
     true (focused ())
 
+let test_row_names_have_spaces () =
+  let t = Memory.mount_app ~url:"/" Linear_app.app in
+  answer t;
+  let row = Memory.by_role ~name:"ENG-2 Second Todo" t Accessibility.Link in
+  Alcotest.(check (option string))
+    "the row link" (Some "issue-row-2")
+    (Memory.attribute row "id")
+
 let () =
   Alcotest.run "linear_memory"
     [
@@ -113,6 +121,8 @@ let () =
             test_user_call_runs_once;
           Alcotest.test_case "a create in flight survives a move between pages"
             `Quick test_create_in_flight_survives;
+          Alcotest.test_case "a row link reads its parts apart" `Quick
+            test_row_names_have_spaces;
         ]
       );
     ]
