@@ -28,9 +28,9 @@
     Any machine can navigate with [Router.navigate routes (Issue 42)]. The app
     root is [Router.make routes ~render], defined after the pages.
 
-    The snapshot of the router machine is the current route. The URL is that
-    route printed by its {!Route.t}, after the [base] of the routes. A
-    navigation action, a press on a {!link}, the browser back and forward
+    The snapshot of the router machine holds the current route ({!current}). The
+    URL is that route printed by its {!Route.t}, after the [base] of the routes.
+    A navigation action, a press on a {!link}, the browser back and forward
     buttons and a typed URL all reach the machine as {!event} [Url_changed]. The
     route is found by trying the listed routes in order, so the last one must
     match every path (use {!Route.rest}): a bad path goes to that route. A query
@@ -158,14 +158,22 @@ type 'r decision =
       (** Stay: the router raises {!Action.Revert_navigation}, so the URL and
           the history position go back to those of the current route. *)
 
-val state_codec : 'r routes -> 'r Codec.t
+type 'r snapshot
+(** The state of the router machine: the current route. *)
+
+val current : 'r snapshot -> 'r
+(** The current route. *)
+
+val state_codec : 'r routes -> 'r snapshot Codec.t
 (** A route as its printed URL, for {!Machine.register_codecs} on the machine of
     the router component. *)
 
 val event_codec : event Codec.t
 (** [["Url_changed", url]] or [["Preload", url]]. *)
 
-type made = { made : 'r. 'r routes -> (unit, 'r, event) Machine.t -> unit }
+type made = {
+  made : 'r. 'r routes -> (unit, 'r snapshot, event) Machine.t -> unit;
+}
 
 val on_make : made ref
 (** Development code that sets it sees each router machine that {!make} makes,
@@ -182,7 +190,7 @@ val make :
   ?chunks:('r -> Chunk.any list) ->
   render:('r -> event Node.t) ->
   Url.t ->
-  (unit, 'r, event) Component.t
+  (unit, 'r snapshot, event) Component.t
 (** The router component for the app root, starting at the URL. Raises [Failure]
     when {!parse} rejects the URL. [render] shows the page of the current route,
     as a component node. [guard] runs before a URL change to another URL takes

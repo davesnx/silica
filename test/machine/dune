@@ -1,0 +1,77 @@
+(test
+ (name test_typed_machine)
+ (modules test_typed_machine)
+ (libraries silica alcotest))
+
+(rule
+ (targets
+  impossible_pair.output
+  wrong_target.output
+  wrong_state.output
+  outside_start.output
+  stay_elsewhere.output
+  no_choose.output
+  valid.output)
+ (deps
+  prelude.ml
+  impossible_pair.ml
+  wrong_target.ml
+  wrong_state.ml
+  outside_start.ml
+  stay_elsewhere.ml
+  no_choose.ml
+  valid.ml
+  (glob_files %{project_root}/lib/.silica.objs/byte/*.cmi))
+ (action
+  (run
+   sh
+   -c
+   "for name in impossible_pair wrong_target wrong_state outside_start stay_elsewhere no_choose valid; do cat prelude.ml $name.ml > case_$name.ml; if %{ocamlc} -c -I %{project_root}/lib/.silica.objs/byte -I %{project_root}/lib/json/.silica_json.objs/byte case_$name.ml > $name.output 2>&1; then echo compiled >> $name.output; fi; done")))
+
+(rule
+ (alias runtest)
+ (deps
+  impossible_pair.output
+  wrong_target.output
+  wrong_state.output
+  outside_start.output
+  stay_elsewhere.output
+  no_choose.output
+  valid.output)
+ (action
+  (progn
+   (run grep -q "^compiled$" valid.output)
+   (run sh -c "! grep -q -e Error -e Warning valid.output")
+   (run sh -c "! grep -q compiled impossible_pair.output")
+   (run
+    grep
+    -qF
+    "Type [ `opening ] is not compatible with type from = [ `closed ]"
+    impossible_pair.output)
+   (run sh -c "! grep -q compiled wrong_target.output")
+   (run
+    grep
+    -qF
+    "Type [ `open_ ] is not compatible with type to_ = [ `opening ]"
+    wrong_target.output)
+   (run sh -c "! grep -q compiled wrong_state.output")
+   (run
+    grep
+    -qF
+    "Type [ `closed ] is not compatible with type $a = [ `opening ]"
+    wrong_state.output)
+   (run sh -c "! grep -q compiled outside_start.output")
+   (run grep -qF "The constructor Shut has type" outside_start.output)
+   (run grep -qF "$a = [ `closed ]" outside_start.output)
+   (run sh -c "! grep -q compiled stay_elsewhere.output")
+   (run
+    grep
+    -qF
+    "Type from = [ `closed ] is not compatible with type to_ = [ `opening ]"
+    stay_elsewhere.output)
+   (run sh -c "! grep -q compiled no_choose.output")
+   (run
+    grep
+    -qF
+    "Type [ `open_ ] is not compatible with type to_ = [ `chosen ]"
+    no_choose.output))))

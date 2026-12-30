@@ -143,7 +143,9 @@ let islands () =
     (List.rev !Hot_hook.sessions)
 
 type router =
-  | Router : 'r Router.routes * (unit, 'r, Router.event) Machine.t -> router
+  | Router :
+      'r Router.routes * (unit, 'r Router.snapshot, Router.event) Machine.t
+      -> router
 
 let routers : router list ref = ref []
 

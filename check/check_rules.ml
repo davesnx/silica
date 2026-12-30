@@ -213,12 +213,14 @@ let rules =
     {
       id = "ignored-event";
       message =
-        "In state {state}, {cause} gives the event {event}, and the update \
-         returns Ignore.";
+        "In state {state}, {cause} gives the event {event}, and the machine \
+         does not handle it: a guard of the update returns Ignore, or the \
+         event was made with a state of another kind.";
       hint =
-        "Handle {event} in state {state}, or do not offer it there: disable \
-         the element with Machine.can, or leave its timer or call out of \
-         during of {state}.";
+        "Offer {event} in state {state} only when the guard of the update lets \
+         it through: disable the element with Machine.can, or leave its timer \
+         or call out of during of {state}. Make an event with the state that \
+         the view or during shows.";
       applies_to = "step";
     };
     {

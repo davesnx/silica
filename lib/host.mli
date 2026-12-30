@@ -73,6 +73,9 @@ val block : (Nav.t -> 'e) -> 'e t
     {!Action.Resume} with the navigation to let it happen. Closing or reloading
     the page asks the user first. See {!Action.Block}. *)
 
+val map : ('a -> 'b) -> 'a t -> 'b t
+(** The same resource with each of its events changed by the function. *)
+
 val map_refs : (Ref.t -> Ref.t) -> 'e t -> 'e t
 (** The same held resource with each of its refs replaced. A component that can
     have more than one instance in a page uses it to give each instance its own

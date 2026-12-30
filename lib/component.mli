@@ -11,12 +11,16 @@
 
       let make ?key ~id ~on_pick () =
         Component.node_with_props ?key component ~props:id
-          ~output:(fun event _ ->
+          ~output:(fun (Sent (_, event)) _ ->
             match event with Picked hit -> [ on_pick hit ] | _ -> []
         )
     ]}
 
-    and is used as [<Row id on_pick=(fun hit -> Pick hit) />]. *)
+    and is used as [<Row id on_pick=(fun hit -> Pick hit) />].
+
+    The view of a machine made by {!Machine.make} gets the snapshot [Any state],
+    matches on [state] and makes each event with [Sent (state, event)], so the
+    compiler checks that the event starts from the kind of that state. *)
 
 type ('p, 's, 'e) t = ('p, 's, 'e) Node.component = {
   machine : ('p, 's, 'e) Machine.t;

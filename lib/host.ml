@@ -130,6 +130,27 @@ let held = function
   | Call _ | Live _ | Timer _ ->
       None
 
+let map f = function
+  | Call call ->
+      Call
+        {
+          endpoint = call.endpoint;
+          input = call.input;
+          timeout_ms = call.timeout_ms;
+          on_result = (fun answer -> f (call.on_result answer));
+        }
+  | Live live ->
+      Live
+        {
+          topic = live.topic;
+          key = live.key;
+          on_update = (fun update -> f (live.on_update update));
+        }
+  | Held source ->
+      Held (Action.map_held f source)
+  | Timer timer ->
+      Timer { ms = timer.ms; event = f timer.event }
+
 let map_refs f = function
   | Held source ->
       Held (Action.map_refs f source)

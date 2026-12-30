@@ -1,21 +1,25 @@
-type ('s, 'e) next =
-  | Ignore
-  | Stay of 'e Action.t list
-  | Go of 's
-  | Go_with of 's * 'e Action.t list
-  | Reenter of 's
+type chosen = [ `chosen ]
 
-let map_next f = function
-  | Ignore ->
-      Ignore
-  | Stay actions ->
-      Stay actions
-  | Go state ->
-      Go (f state)
-  | Go_with (state, actions) ->
-      Go_with (f state, actions)
-  | Reenter state ->
-      Reenter (f state)
+type ('any, 'sent, 'current, 'target) next =
+  | Ignore : ('any, 'sent, 'current, 'target) next
+  | Stay : 'sent Action.t list -> ('any, 'sent, 'current, 'current) next
+  | Go : 'target -> ('any, 'sent, 'current, 'target) next
+  | Go_with :
+      'target * 'sent Action.t list
+      -> ('any, 'sent, 'current, 'target) next
+  | Reenter : 'target -> ('any, 'sent, 'current, 'target) next
+  | Choose :
+      ('any, 'sent, 'any, 'any) next
+      -> ('any, 'sent, 'current, 'target) next
+
+module Plain = struct
+  type ('s, 'e) t =
+    | Ignore
+    | Stay of 'e Action.t list
+    | Go of 's
+    | Go_with of 's * 'e Action.t list
+    | Reenter of 's
+end
 
 type resource =
   | Timer of { id : string; ms : int }
@@ -36,8 +40,10 @@ type ('p, 's, 'e) t = {
   entry : 'p -> 's -> 'e Action.t list;
   exit : 'p -> 's -> 'e Action.t list;
   first : 'e Action.t list;
-  on_props : 'p option -> 'p -> 's -> ('s, 'e) next;
-  update : 'p -> 's -> 'e -> ('s, 'e) next;
+  on_props : 'p option -> 'p -> 's -> ('s, 'e) Plain.t;
+  update : 'p -> 's -> 'e -> ('s, 'e) Plain.t;
+  same : 's -> 's -> bool;
+  rewitness : 's -> 'e -> 'e;
   default_props : 'p option;
   type_id : ('p * 's * 'e) Type.Id.t;
 }
@@ -180,7 +186,11 @@ let without others sources =
   List.filter (fun (id, _) -> not (List.mem_assoc id others)) sources
 
 let move ?finished machine ~from_props ~to_props state next ~reenter actions =
-  if reenter || owner machine next <> owner machine state then
+  if
+    reenter
+    || owner machine next <> owner machine state
+    || not (machine.same state next)
+  then
     ( next,
       exit_with_props machine from_props state
       @ run actions
@@ -198,7 +208,7 @@ let move ?finished machine ~from_props ~to_props state next ~reenter actions =
         (fun (id, source) ->
           match List.assoc_opt id before with
           | Some old ->
-              not (Host.same old source)
+              not (Host.same (Host.map (machine.rewitness next) old) source)
           | None ->
               false
         )
@@ -212,17 +222,17 @@ let move ?finished machine ~from_props ~to_props state next ~reenter actions =
     )
 
 let apply ?finished machine ~from_props ~to_props state = function
-  | Ignore ->
+  | Plain.Ignore ->
       move ?finished machine ~from_props ~to_props state state ~reenter:false []
-  | Stay actions ->
+  | Plain.Stay actions ->
       move ?finished machine ~from_props ~to_props state state ~reenter:false
         actions
-  | Go next ->
+  | Plain.Go next ->
       move ?finished machine ~from_props ~to_props state next ~reenter:false []
-  | Go_with (next, actions) ->
+  | Plain.Go_with (next, actions) ->
       move ?finished machine ~from_props ~to_props state next ~reenter:false
         actions
-  | Reenter next ->
+  | Plain.Reenter next ->
       move machine ~from_props ~to_props state next ~reenter:true []
 
 let step_with_props ?finished machine props state event =
@@ -230,24 +240,24 @@ let step_with_props ?finished machine props state event =
     (state, [], Unhandled)
   else
     match machine.update props state event with
-    | Ignore ->
+    | Plain.Ignore ->
         (state, [], Unhandled)
-    | (Stay _ | Go _ | Go_with _ | Reenter _) as next ->
+    | (Plain.Stay _ | Plain.Go _ | Plain.Go_with _ | Plain.Reenter _) as next ->
         apply ?finished machine ~from_props:props ~to_props:props state next
 
 let can_with_props machine props state event =
   (not (machine.final state))
   &&
   match machine.update props state event with
-  | Ignore ->
+  | Plain.Ignore ->
       false
-  | Stay _ | Go _ | Go_with _ | Reenter _ ->
+  | Plain.Stay _ | Plain.Go _ | Plain.Go_with _ | Plain.Reenter _ ->
       true
 
 let props_step machine ~previous props state =
   let next =
     if machine.final state then
-      Ignore
+      Plain.Ignore
     else
       machine.on_props previous props state
   in
@@ -256,9 +266,9 @@ let props_step machine ~previous props state =
     apply machine ~from_props ~to_props:props state next
   in
   match (next, actions) with
-  | Ignore, [] ->
+  | Plain.Ignore, [] ->
       (state, [], Unhandled)
-  | (Ignore | Stay _ | Go _ | Go_with _ | Reenter _), _ ->
+  | (Plain.Ignore | Plain.Stay _ | Plain.Go _ | Plain.Go_with _ | Plain.Reenter _), _ ->
       (state, actions, how)
 
 let start_with_props machine props =
@@ -282,41 +292,228 @@ let active machine state = active_with_props machine () state
 let held machine state = held_with_props machine () state
 let can machine state event = can_with_props machine () state event
 
-let no_actions _ _ = []
-let during_nothing _ _ = []
-let never _ = false
-let ignore_props _ _ _ = Ignore
-
-let make_with_props ~id ~init ~name ?states ?event_name
-    ?(during = during_nothing) ?(entry = no_actions) ?(exit = no_actions)
-    ?(final = never) ?(start = []) ?(on_props = ignore_props) update =
+let build ~id ~init ~name ~states ~event_name ~during ~entry ~exit ~final ~start
+    ~on_props ~same ~rewitness ~default_props update =
   {
     id;
     init;
     name;
     states;
     event_name;
-    final;
-    during;
-    entry;
-    exit;
-    first = start;
-    on_props;
+    final = Option.value final ~default:(fun _ -> false);
+    during = Option.value during ~default:(fun _ _ -> []);
+    entry = Option.value entry ~default:(fun _ _ -> []);
+    exit = Option.value exit ~default:(fun _ _ -> []);
+    first = Option.value start ~default:[];
+    on_props = Option.value on_props ~default:(fun _ _ _ -> Plain.Ignore);
     update;
-    default_props = None;
+    same;
+    rewitness;
+    default_props;
     type_id = Type.Id.make ();
   }
 
-let make ~id ~init ~name ?states ?event_name ?during ?entry ?exit ?final ?start
-    update =
-  let without_props f = Option.map (fun f () state -> f state) f in
+
+let without_props function_ = Option.map (fun f () state -> f state) function_
+
+let rec plain : type any sent current target.
+    (target -> any) -> (any, sent, current, target) next -> (any, sent) Plain.t
+    =
+ fun pack -> function
+  | Ignore ->
+      Plain.Ignore
+  | Stay actions ->
+      Plain.Stay actions
+  | Go target ->
+      Plain.Go (pack target)
+  | Go_with (target, actions) ->
+      Plain.Go_with (pack target, actions)
+  | Reenter target ->
+      Plain.Reenter (pack target)
+  | Choose next ->
+      plain Fun.id next
+
+let props_next
+    (on_props : ('p option -> 'p -> 's -> ('s, 'e, 's, 's) next) option) =
+  Option.map
+    (fun on_props previous props state ->
+      plain Fun.id (on_props previous props state)
+    )
+    on_props
+
+module type Kinds = sig
+  type _ state
+  type (_, _) event
+  type any = Any : _ state -> any
+  type sent = Sent : 'from state * ('from, _) event -> sent
+
+  val kind : 'kind state -> 'kind Kind.t
+end
+
+let make_with_props (module Kinds : Kinds) (type p) ~id ~init ?states
+    ?event_name ?during ?entry ?exit ?final ?start ?on_props
+    (update :
+      'from 'to_.
+      p ->
+      'from Kinds.state ->
+      ('from, 'to_) Kinds.event ->
+      (Kinds.any, Kinds.sent, 'from Kinds.state, 'to_ Kinds.state) next
+      ) : (p, Kinds.any, Kinds.sent) t =
+  let pack state = Kinds.Any state in
+  let same (Kinds.Any first) (Kinds.Any second) =
+    Option.is_some (Kind.same (Kinds.kind first) (Kinds.kind second))
+  in
+  let rewitness (Kinds.Any state) (Kinds.Sent (made, event) as sent) =
+    match Kind.same (Kinds.kind made) (Kinds.kind state) with
+    | Some Equal ->
+        Kinds.Sent (state, event)
+    | None ->
+        sent
+  in
+  let step props (Kinds.Any state) (Kinds.Sent (made, event)) =
+    match Kind.same (Kinds.kind made) (Kinds.kind state) with
+    | Some Equal ->
+        plain pack (update props state event)
+    | None ->
+        Plain.Ignore
+  in
+  build ~id ~init:(Kinds.Any init)
+    ~name:(fun (Kinds.Any state) -> Kind.name (Kinds.kind state))
+    ~states ~event_name ~during ~entry ~exit ~final ~start
+    ~on_props:(props_next on_props) ~same ~rewitness ~default_props:None step
+
+let make (module Kinds : Kinds) ~id ~init ?states ?event_name ?during ?entry
+    ?exit ?final ?start
+    (update :
+      'from 'to_.
+      'from Kinds.state ->
+      ('from, 'to_) Kinds.event ->
+      (Kinds.any, Kinds.sent, 'from Kinds.state, 'to_ Kinds.state) next
+      ) : (unit, Kinds.any, Kinds.sent) t =
   {
-    (make_with_props ~id ~init ~name ?states ?event_name
-       ?during:(without_props during) ?entry:(without_props entry)
-       ?exit:(without_props exit) ?final ?start (fun () state event ->
-         update state event
-     )
+    (make_with_props
+       (module Kinds)
+       ~id ~init ?states ?event_name ?during:(without_props during)
+       ?entry:(without_props entry) ?exit:(without_props exit) ?final ?start
+       (fun () state event -> update state event)
     )
     with
     default_props = Some ();
+  }
+
+module type Kinds_generic = sig
+  type (_, _) state
+  type (_, _, _) event
+  type 'params any = Any : ('params, _) state -> 'params any
+
+  type 'params sent =
+    | Sent : ('params, 'from) state * ('params, 'from, _) event -> 'params sent
+
+  val kind : ('params, 'kind) state -> 'kind Kind.t
+end
+
+let make_generic_with_props (module Kinds : Kinds_generic) (type params p) ~id
+    ~init ?states ?event_name ?during ?entry ?exit ?final ?start ?on_props
+    (update :
+      'from 'to_.
+      p ->
+      (params, 'from) Kinds.state ->
+      (params, 'from, 'to_) Kinds.event ->
+      ( params Kinds.any,
+        params Kinds.sent,
+        (params, 'from) Kinds.state,
+        (params, 'to_) Kinds.state )
+      next
+      ) : (p, params Kinds.any, params Kinds.sent) t =
+  let pack state : params Kinds.any = Kinds.Any state in
+  let same (Kinds.Any first : params Kinds.any)
+      (Kinds.Any second : params Kinds.any) =
+    Option.is_some (Kind.same (Kinds.kind first) (Kinds.kind second))
+  in
+  let rewitness (Kinds.Any state : params Kinds.any)
+      (Kinds.Sent (made, event) as sent : params Kinds.sent) =
+    match Kind.same (Kinds.kind made) (Kinds.kind state) with
+    | Some Equal ->
+        Kinds.Sent (state, event)
+    | None ->
+        sent
+  in
+  let step props (Kinds.Any state : params Kinds.any)
+      (Kinds.Sent (made, event) : params Kinds.sent) =
+    match Kind.same (Kinds.kind made) (Kinds.kind state) with
+    | Some Equal ->
+        plain pack (update props state event)
+    | None ->
+        Plain.Ignore
+  in
+  build ~id ~init:(Kinds.Any init)
+    ~name:(fun (Kinds.Any state : params Kinds.any) ->
+      Kind.name (Kinds.kind state)
+    )
+    ~states ~event_name ~during ~entry ~exit ~final ~start
+    ~on_props:(props_next on_props) ~same ~rewitness ~default_props:None step
+
+let make_generic (module Kinds : Kinds_generic) (type params) ~id ~init ?states
+    ?event_name ?during ?entry ?exit ?final ?start
+    (update :
+      'from 'to_.
+      (params, 'from) Kinds.state ->
+      (params, 'from, 'to_) Kinds.event ->
+      ( params Kinds.any,
+        params Kinds.sent,
+        (params, 'from) Kinds.state,
+        (params, 'to_) Kinds.state )
+      next
+      ) : (unit, params Kinds.any, params Kinds.sent) t =
+  {
+    (make_generic_with_props
+       (module Kinds)
+       ~id ~init ?states ?event_name ?during:(without_props during)
+       ?entry:(without_props entry) ?exit:(without_props exit) ?final ?start
+       (fun () state event -> update state event)
+    )
+    with
+    default_props = Some ();
+  }
+
+let receive ~message ~event ?event_name machine =
+  let actions list = List.map (Action.map message) list in
+  let next = function
+    | Plain.Ignore ->
+        Plain.Ignore
+    | Plain.Stay list ->
+        Plain.Stay (actions list)
+    | Plain.Go state ->
+        Plain.Go state
+    | Plain.Go_with (state, list) ->
+        Plain.Go_with (state, actions list)
+    | Plain.Reenter state ->
+        Plain.Reenter state
+  in
+  {
+    id = machine.id;
+    init = machine.init;
+    name = machine.name;
+    states = machine.states;
+    event_name;
+    final = machine.final;
+    during =
+      (fun props state ->
+        List.map (Host.map message) (machine.during props state)
+      );
+    entry = (fun props state -> actions (machine.entry props state));
+    exit = (fun props state -> actions (machine.exit props state));
+    first = actions machine.first;
+    on_props =
+      (fun previous props state ->
+        next (machine.on_props previous props state)
+      );
+    update =
+      (fun props state received ->
+        next (machine.update props state (event state received))
+      );
+    same = machine.same;
+    rewitness = (fun _ received -> received);
+    default_props = machine.default_props;
+    type_id = Type.Id.make ();
   }
