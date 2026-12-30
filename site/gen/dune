@@ -1,9 +1,14 @@
 (executables
- (names docs_gen embed_gen facts_gen)
- (modules docs_gen embed_gen facts_gen)
+ (names docs_gen embed_gen)
+ (modules docs_gen embed_gen)
  (libraries odoc-parser str))
 
 (executable
  (name landing_gen)
  (modules landing_gen)
  (libraries silica silica.check silica_docs_examples_native))
+
+(executable
+ (name spec_gen)
+ (modules spec_gen)
+ (libraries silica silica.json))

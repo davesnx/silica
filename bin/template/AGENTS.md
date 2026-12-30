@@ -14,8 +14,8 @@ A Silica app. Every component is a machine (states and events) and a view.
   page by role and name with `Silica_memory`.
 - `check/main.ml`: the list of checks that the model checker runs, one
   `Check_suite.entry` for each component. `check/spec/` holds the golden files
-  of each machine: its states and edges (`.spec.txt`) and the text view of
-  each state (`.views.txt`).
+  of each machine: its states and edges (`.spec.txt`, and `.spec.json` for
+  programs) and the text view of each state (`.views.txt`).
 
 ## Commands
 
@@ -28,6 +28,9 @@ Run every command from this directory.
 - Check the machines: `silica check`, or `silica check --json` for a report
   that a program reads. Exit code 0: passed; 1: findings; 2: a check stopped at
   its state limit; 3: a setup error.
+- Draw the machines: `silica check --graphs graphs` also writes, for each
+  machine, `graphs/<id>.svg` (the chart), `graphs/<id>.txt` (one fact per
+  line, the form to read) and `graphs/<id>.md` (Mermaid).
 - Write the golden files again after an intended change of behaviour:
   `dune exec ./check/main.exe -- golden check/spec --write`
 - Format: `dune fmt`

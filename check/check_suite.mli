@@ -47,14 +47,14 @@ val run : ?only:string list -> entry list -> result
 val golden : ?write:bool -> string -> result -> result
 (** [golden ?write dir result] compares the golden files in [dir] with the
     reports of [result]. For each spec of each report: [<id>.spec.txt]
-    ({!Silica.Spec.to_text}), [<id>.qnt] and [<id>.dot]; for each entry:
-    [<id>.views.txt], the text view of the first snapshot of each state, with
-    the path that reaches it. A file that differs, is missing, or that no entry
-    makes (only when all entries ran) is a [golden-drift] finding. A changed
-    [.spec.txt] is described by {!Silica.Spec.diff}; other files by their
-    changed lines. With [write], the files are written and stale ones are
-    removed, and the changes are not findings. Nothing is written when the
-    result has a setup error. *)
+    ({!Silica.Spec.to_text}), [<id>.spec.json] ({!Silica.Spec.to_json}),
+    [<id>.qnt] and [<id>.dot]; for each entry: [<id>.views.txt], the text view
+    of the first snapshot of each state, with the path that reaches it. A file
+    that differs, is missing, or that no entry makes (only when all entries ran)
+    is a [golden-drift] finding. A changed [.spec.txt] is described by
+    {!Silica.Spec.diff}; other files by their changed lines. With [write], the
+    files are written and stale ones are removed, and the changes are not
+    findings. Nothing is written when the result has a setup error. *)
 
 val exit_code : result -> int
 (** [3] when there is a setup error; else [1] when there is a finding (a
@@ -75,10 +75,12 @@ val main : ?argv:string array -> entry list -> unit
 (** Reads the command from [argv] (default [Sys.argv]), runs it, prints the
     result on standard output, and exits with {!exit_code}:
     {v
-    main.exe [check] [--json] [--only ID]...
+    main.exe [check] [--json] [--only ID]... [--specs DIR]
     main.exe golden DIR [--write] [--json]
     main.exe rules [--json]
     v}
-    [check] is the default. [golden DIR] runs every entry and compares the
-    golden files in [DIR] (see {!golden}). [rules] lists {!Check.val-rules}. Bad
-    arguments print the usage on standard error and exit with [3]. *)
+    [check] is the default. With [--specs DIR], it also writes [<id>.spec.json]
+    ({!Silica.Spec.to_json}) of each spec into [DIR], unless there is a setup
+    error. [golden DIR] runs every entry and compares the golden files in [DIR]
+    (see {!golden}). [rules] lists {!Check.val-rules}. Bad arguments print the
+    usage on standard error and exit with [3]. *)

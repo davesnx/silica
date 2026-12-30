@@ -464,14 +464,21 @@ listed with [Check_suite.elsewhere ~machine ~reason].
 The executable has three commands:
 
 {v
-dune exec ./check/main.exe -- [check] [--json] [--only ID]...
+dune exec ./check/main.exe -- [check] [--json] [--only ID]... [--specs DIR]
 dune exec ./check/main.exe -- golden DIR [--write] [--json]
 dune exec ./check/main.exe -- rules [--json]
 v}
 
 [silica check] builds and runs [check/main.exe]; [silica check --json] adds
-[--json]. [--only ID] runs the entries with these ids. [rules] lists
-{!Check.val-rules}.
+[--json]. [--only ID] runs the entries with these ids. [--specs DIR] also
+writes [<id>.spec.json] ({!Silica.Spec.to_json}) of each machine into [DIR].
+[rules] lists {!Check.val-rules}.
+
+[silica check --graphs DIR] passes [--specs DIR], then writes three more files
+for each machine into [DIR], for review in a pull request: [<id>.svg] (the
+chart of {!Silica.Statechart_view}), [<id>.txt] ({!Silica.Spec.to_text}, one
+fact per line) and [<id>.md] (a Mermaid block, which GitHub shows as a
+chart).
 
 {2:exit Exit codes}
 
@@ -503,8 +510,8 @@ From [test/example_check/dune]:
 ]}
 
 [golden DIR] runs every entry, prints the findings, and compares, for each
-machine, [<id>.spec.txt] ({!Silica.Spec.to_text}), [<id>.qnt], [<id>.dot] and
-[<id>.views.txt]: the text view of the first snapshot of each state, with the
+machine, [<id>.spec.txt] ({!Silica.Spec.to_text}), [<id>.spec.json]
+({!Silica.Spec.to_json}), [<id>.qnt], [<id>.dot] and [<id>.views.txt]: the text view of the first snapshot of each state, with the
 path that reaches it. A missing file, a changed file and a file that no entry
 makes are [golden-drift] findings. A changed spec is described in words by
 {!Silica.Spec.diff}; a changed view by its changed lines. When one edge of the

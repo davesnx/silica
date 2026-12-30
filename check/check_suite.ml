@@ -199,6 +199,7 @@ let golden_files (Ran { report; _ }) =
     (fun (spec : Silica.Spec.t) ->
       [
         (spec.id ^ ".spec.txt", Silica.Spec.to_text spec);
+        (spec.id ^ ".spec.json", Check_json.pretty (Silica.Spec.to_json spec));
         (spec.id ^ ".qnt", Silica.Spec.to_quint spec);
         (spec.id ^ ".dot", Silica.Spec.to_dot spec);
       ]
@@ -206,7 +207,7 @@ let golden_files (Ran { report; _ }) =
     report.specs
   @ [ (report.machine ^ ".views.txt", views_text report) ]
 
-let suffixes = [ ".spec.txt"; ".views.txt"; ".qnt"; ".dot" ]
+let suffixes = [ ".spec.txt"; ".spec.json"; ".views.txt"; ".qnt"; ".dot" ]
 
 let is_golden name =
   List.exists (fun suffix -> String.ends_with ~suffix name) suffixes
@@ -336,7 +337,12 @@ let golden_with ~program ~write dir result =
           else if String.ends_with ~suffix:".views.txt" name then
             Some (name, Changed (line_diff before text))
           else
-            let id = Filename.remove_extension name in
+            let id =
+              if String.ends_with ~suffix:".spec.json" name then
+                Filename.chop_suffix name ".spec.json"
+              else
+                Filename.remove_extension name
+            in
             if spec_changed id then
               Some
                 (name, Changed [ "follows the changes of " ^ id ^ ".spec.txt" ])
@@ -586,25 +592,27 @@ let pp formatter result =
 
 let usage =
   "Usage:\n\
-  \  main.exe [check] [--json] [--only ID]...\n\
+  \  main.exe [check] [--json] [--only ID]... [--specs DIR]\n\
   \  main.exe golden DIR [--write] [--json]\n\
   \  main.exe rules [--json]\n\
    Exit codes: 0 passed, 1 findings, 2 incomplete, 3 setup error.\n"
 
 type command =
-  | Check of { json : bool; only : string list }
+  | Check of { json : bool; only : string list; specs : string option }
   | Golden of { dir : string; write : bool; json : bool }
   | Rules of { json : bool }
   | Help
 
 let parse arguments =
-  let rec check ~json ~only = function
+  let rec check ~json ~only ~specs = function
     | [] ->
-        Ok (Check { json; only = List.rev only })
+        Ok (Check { json; only = List.rev only; specs })
     | "--json" :: rest ->
-        check ~json:true ~only rest
+        check ~json:true ~only ~specs rest
     | "--only" :: id :: rest ->
-        check ~json ~only:(id :: only) rest
+        check ~json ~only:(id :: only) ~specs rest
+    | "--specs" :: dir :: rest ->
+        check ~json ~only ~specs:(Some dir) rest
     | argument :: _ ->
         Error ("check: unknown argument " ^ argument)
   in
@@ -630,7 +638,7 @@ let parse arguments =
   | ("--help" | "-help" | "help") :: _ ->
       Ok Help
   | "check" :: rest ->
-      check ~json:false ~only:[] rest
+      check ~json:false ~only:[] ~specs:None rest
   | "golden" :: rest ->
       golden ~dir:None ~write:false ~json:false rest
   | [ "rules" ] ->
@@ -640,7 +648,23 @@ let parse arguments =
   | argument :: _ when not (String.starts_with ~prefix:"-" argument) ->
       Error ("unknown command " ^ argument)
   | rest ->
-      check ~json:false ~only:[] rest
+      check ~json:false ~only:[] ~specs:None rest
+
+let write_specs dir result =
+  if result.errors = [] then (
+    if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
+    List.iter
+      (fun (Ran { report; _ }) ->
+        List.iter
+          (fun (spec : Silica.Spec.t) ->
+            write_file
+              (Filename.concat dir (spec.id ^ ".spec.json"))
+              (Check_json.pretty (Silica.Spec.to_json spec))
+          )
+          report.specs
+      )
+      result.ran
+  )
 
 let print ~json result =
   if json then
@@ -678,9 +702,10 @@ let main ?(argv = Sys.argv) entries =
             )
             Check.rules;
         0
-    | Ok (Check { json; only }) ->
+    | Ok (Check { json; only; specs }) ->
         let only = match only with [] -> None | ids -> Some ids in
         let result = run ?only entries in
+        Option.iter (fun dir -> write_specs dir result) specs;
         print ~json result;
         exit_code result
     | Ok (Golden { dir; write; json }) ->
