@@ -87,8 +87,8 @@ Run every command from this directory.
 5. Make a red test for each violation you fix. Each violation has a
    `trace_file` such as `traces/counter_ignored_event_saving.jsonl` and a
    `test_file` such as `test/counter_ignored_event_saving_replay.ml`; run
-   `silica script ID TRACE_FILE > TEST_FILE` (standard error repeats the file
-   name) and add its name, such as `counter_ignored_event_saving_replay`, to
+   `silica script ID TRACE_FILE --output TEST_FILE` (it writes the file only
+   when the test can be written, and says which file it wrote) and add its name, such as `counter_ignored_event_saving_replay`, to
    the names in `test/dune`. The test is already formatted when `ocamlformat`
    is installed; do not edit its last line, the assertion. Run `dune test`
    and see the test fail with the rule and hint. A test that compares a whole

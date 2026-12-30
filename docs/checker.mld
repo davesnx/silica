@@ -463,18 +463,10 @@ rules and the properties see the whole page.
            [
              Check.always ~name:"the guests are the sum of the steppers"
                (Check.holds (fun (Doc_party.Party party) view ->
-                    let text = Silica.View_text.to_string view in
-                    let shows needle =
-                      let length = String.length needle in
-                      let rec scan index =
-                        index + length <= String.length text
-                        && (String.sub text index length = needle
-                           || scan (index + 1))
-                      in
-                      scan 0
-                    in
-                    shows (Printf.sprintf "Adults: %d" party.adults)
-                    && shows (Printf.sprintf "Children: %d" party.children)));
+                    Check.view_shows view
+                      (Printf.sprintf "Adults: %d" party.adults)
+                    && Check.view_shows view
+                         (Printf.sprintf "Children: %d" party.children)));
            ]
          Doc_party.component)
   in

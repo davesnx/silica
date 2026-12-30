@@ -27,7 +27,7 @@ is red, then green: a check fails on the bug, then passes on the fix.
    rules"). Also read `unreached`, `unchecked` and `errors`.
 5. Make it red, one test for each violation you fix: each violation has a
    `trace_file` (`traces/<id>_<rule>_<state>.jsonl`) and a `test_file`;
-   `silica script ID TRACE_FILE > TEST_FILE`, add the name of the test file
+   `silica script ID TRACE_FILE --output TEST_FILE`, add the name of the test file
    to the names in `test/dune`, `dune test`. The test is formatted already
    (when `ocamlformat` is installed), and it fails with the same rule and
    hint; do not edit its last line. A test that compares a whole view fails
@@ -57,6 +57,13 @@ References, read when a step needs them:
 - [references/attributes.md](references/attributes.md): every attribute in
   mlx whose value is not a string (a `bool`, an `int`, or variants such as
   ``type_=`number``), generated from the ppx.
+- [references/api/](references/api/): every public signature with its
+  documentation, one file for each library, generated from the interfaces:
+  [silica](references/api/silica.md), [silica.check](references/api/check.md)
+  (`Check`, `Check_suite`, `Check_expect`),
+  [silica.memory](references/api/memory.md) and
+  [silica.server](references/api/server.md). Look a name up here, such as
+  `Silica_memory.forward` or `Check.app`, instead of guessing it.
 - [references/checker.md](references/checker.md): the checker in full:
   each rule, properties and temporal properties, samples, children, routed
   apps, the full JSON shape, replay and script.
