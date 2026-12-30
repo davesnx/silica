@@ -1,23 +1,31 @@
 open Silica
 open Example_routes
 
-let render : route -> Router.event Node.t = function
+let pages : route -> App.page = function
   | Home ->
-      <Example_home />
+      App.page
+        ~children:
+          [
+            App.child Example_todo.component;
+            App.child Example_votes.component;
+            App.child Example_vote_button.component;
+          ]
+        Example_home.component
   | Item id ->
-      <Example_item id />
+      App.page_with_props Example_item.component id
   | About ->
-      <Example_about />
+      App.page Example_about.component
   | Edit ->
-      <Example_edit />
+      App.page Example_edit.component
   | Locked ->
-      <div>
-        <h1>"Locked"</h1>
-        (Example_nav.make ())
-        <p>"This page opens only from its own URL, never from a link."</p>
-      </div>
+      App.static
+        <div>
+          <h1>"Locked"</h1>
+          (Example_nav.make ())
+          <p>"This page opens only from its own URL, never from a link."</p>
+        </div>
   | Not_found _ ->
-      <Example_not_found />
+      App.page Example_not_found.component
 
 let guard ~from ~target =
   match (from, target) with
@@ -26,7 +34,7 @@ let guard ~from ~target =
   | _ ->
       Router.Allow
 
-let app = Router.make routes ~guard ~render
+let app = App.make routes ~guard pages
 let status route =
   if Router.is_not_found routes route then
     404

@@ -122,8 +122,9 @@ let () =
             };
         ]
       ~page:(fun (page : Server.page) ->
-        Server.render_page_settled Example_app.app ~status:Example_app.status
-          ~scripts:[ script ] page
+        Server.render_page_settled
+          (Silica.App.root Example_app.app)
+          ~status:Example_app.status ~scripts:[ script ] page
       )
       ()
   in

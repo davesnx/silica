@@ -83,7 +83,7 @@ let router () =
     ~routes:all_routes ~parse:(Router.parse routes) ~print:(Router.print routes)
     ~is_not_found:(Router.is_not_found routes)
     ~url_event:(fun u -> Silica.Router.Url_changed u)
-    Example_app.app
+    (App.root Example_app.app)
 
 let home () = Check.component ~max_states:10 Example_home.component
 
@@ -167,7 +167,7 @@ let joint_router ?(max_history = 2) page =
     ~routes:all_routes ~parse:(Router.parse routes) ~print:(Router.print routes)
     ~is_not_found:(Router.is_not_found routes)
     ~url_event:(fun u -> Silica.Router.Url_changed u)
-    Example_app.app
+    (App.root Example_app.app)
 
 let joint_pages =
   [

@@ -161,6 +161,48 @@ nodes. The options of [Router.make]:
   {{!section-guard}Guard}).
 - [exit]: actions to run when a route is left.
 
+{1:pages The pages of an app}
+
+{!Silica.App} makes the app root from one value: the routes, the page of each
+route, and the components that each page may render. Tools read it without
+rendering. The example app:
+
+From [example/app/shared/example_app.mlx]:
+{@ocaml skip[
+let pages : route -> App.page = function
+  | Home ->
+      App.page
+        ~children:
+          [
+            App.child Example_todo.component;
+            App.child Example_votes.component;
+            App.child Example_vote_button.component;
+          ]
+        Example_home.component
+  | Item id ->
+      App.page_with_props Example_item.component id
+]}
+
+From [example/app/shared/example_app.mlx]:
+{@ocaml skip[
+let app = App.make routes ~guard pages
+]}
+
+A page is one of:
+
+- [App.page component]: a component with no props.
+- [App.page_with_props component props]: a component with props, such as the
+  number of an item from the data of its route.
+- [App.static node]: nodes with no machine of their own.
+
+[children] lists the components that the view of the page renders, and
+[App.child ~children] the components that a child renders in turn. [App.make]
+takes the [guard], [exit], [title] and [chunks] of [Router.make]. [App.root app]
+is the root component: [Router.make] with them, and a [render] that shows the
+page of the route. It is used where the result of [Router.make] was, such as
+[Silica_browser.mount_app (App.root app)]. The page is all that [render]
+shows, so a part that every page shows, such as a nav, is in each page.
+
 The browser mounts the app with {!Silica_browser.mount_app}. A test mounts it
 with {!Silica_memory.mount_app}:
 

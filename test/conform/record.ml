@@ -35,7 +35,7 @@ let add t text =
 
 let visit ~edit () =
   Example_codecs.register ();
-  let t = Memory.mount_app ~url:"/" Example_app.app in
+  let t = Memory.mount_app ~url:"/" (App.root Example_app.app) in
   answer t;
   add t body;
   if edit then add t note;

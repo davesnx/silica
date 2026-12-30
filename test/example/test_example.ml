@@ -14,7 +14,7 @@ let lacks msg html needle =
   if contains html needle then
     Alcotest.failf "%s: %S found in %s" msg needle html
 
-let mount url = Sim.mount (Example_app.app (Url.of_string url))
+let mount url = Sim.mount (App.root Example_app.app (Url.of_string url))
 let html = Sim.html
 let go sim url = Sim.send sim (Silica.Router.Url_changed (Url.of_string url))
 

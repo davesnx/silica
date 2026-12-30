@@ -127,7 +127,7 @@ From [example/client/client_main.ml]:
 let app =
   mount_app ~root:(by_id "silica-root")
     ~lives:[ Live Example_counter.live ]
-    Example_app.app
+    (Silica.App.root Example_app.app)
 ]}
 
 And the server lists them in [islands] (see {!page-server.islands}). Then:

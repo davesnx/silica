@@ -3,7 +3,7 @@ open Silica
 let el = Node.element
 let txt = Node.text
 let id v = Attr.string "id" v
-let simple = App.simple
+let simple = Test_apps.simple
 
 module Dialog = struct
   type event =
@@ -298,10 +298,12 @@ let hydrate_html () = server_html Hydrate.component
 let mount_hydrate ~dev root =
   Silica_browser.mount ~dev ~root:(Silica_browser.by_id root) Hydrate.component
 
-let lookup_html () = fst (App.lookup_server ())
-let lookup_answers () = Answers.to_script (snd (App.lookup_server ()))
+let lookup_html () = fst (Test_apps.lookup_server ())
+let lookup_answers () = Answers.to_script (snd (Test_apps.lookup_server ()))
 let mount_lookup root =
-  Silica_browser.mount ~root:(Silica_browser.by_id root) App.Lookup.component
+  Silica_browser.mount
+    ~root:(Silica_browser.by_id root)
+    Test_apps.Lookup.component
 
 module Svg = struct
   type event = Toggle | Grow
@@ -851,7 +853,7 @@ let on_error exn (error : Node.error) =
 let mount_boundary ~guarded ~dev root =
   Silica_browser.mount ~dev ~on_error
     ~root:(Silica_browser.by_id root)
-    (App.Shell.component ~guarded)
+    (Test_apps.Shell.component ~guarded)
 
 let mount_mismatch ~dev root =
   Silica_browser.mount ~dev ~on_error
@@ -1069,4 +1071,4 @@ let lifecycle app =
   | Stopped ->
       "stopped"
 
-let mount_router_into root = Silica_browser.mount_app ~root App.app
+let mount_router_into root = Silica_browser.mount_app ~root Test_apps.app
